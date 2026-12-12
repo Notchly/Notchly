@@ -2,8 +2,6 @@
 //  LockScreenOverlayRootView.swift
 //  Notchly
 //
-//  Created by n0xbyte on 01.04.2026.
-//
 
 import SwiftUI
 
@@ -12,326 +10,73 @@ struct LockScreenOverlayRootView: View {
     @ObservedObject var settingsManager: SettingsManager
     @ObservedObject var musicManager: MusicManager
 
-    let wallpaperManager: LockScreenWallpaperManager
-    let wallpaperScreen: NSScreen
     let screenSize: CGSize
     let lockScreenPlayerYPosition: CGFloat
     let expandedArtworkSize: CGFloat
 
-    @State private var displayedState: LockScreenOverlayState = .locked
-    @State private var renderLockScreenPlayer = true
-    @State private var showLockScreenPlayer = true
-    @State private var openLockTask: DispatchWorkItem?
-    @State private var completeTask: DispatchWorkItem?
-    @State private var removePlayerTask: DispatchWorkItem?
-    @State private var artworkTransitionID = UUID()
-    @State private var lastHandledState: LockScreenOverlayState?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(
-        model: LockScreenOverlayModel,
-        settingsManager: SettingsManager,
-        musicManager: MusicManager,
-        wallpaperManager: LockScreenWallpaperManager,
-        wallpaperScreen: NSScreen,
-        screenSize: CGSize,
-        lockScreenPlayerYPosition: CGFloat,
-        expandedArtworkSize: CGFloat
-    ) {
-        self.model = model
-        self.settingsManager = settingsManager
-        self.musicManager = musicManager
-        self.wallpaperManager = wallpaperManager
-        self.wallpaperScreen = wallpaperScreen
-        self.screenSize = screenSize
-        self.lockScreenPlayerYPosition = lockScreenPlayerYPosition
-        self.expandedArtworkSize = expandedArtworkSize
-
-        let initialState = model.state
-        _displayedState = State(initialValue: initialState)
-        _renderLockScreenPlayer = State(initialValue: initialState == .locked)
-        _showLockScreenPlayer = State(initialValue: initialState == .locked)
-        _lastHandledState = State(initialValue: initialState)
-    }
-
-    private let playerHideAnimationDuration: TimeInterval = 0.14
-    private let artworkCollapseAnimationDuration: TimeInterval = 0.30
-    private let expandedPlayerShift: CGFloat = 18
-    private let expandedArtworkGrowth: CGFloat = 18
-    private let playerScale: CGFloat = 1.10
-    private let playerBaseHeight: CGFloat = 154
-
-    private var isLockScreenPlayerVisible: Bool {
-        displayedState == .locked && showLockScreenPlayer
+    private var displayedArtworkSize: CGFloat {
+        (expandedArtworkSize + 18) * 1.05
     }
 
     private var displayedPlayerYPosition: CGFloat {
-        let lowerPlayerOffset = playerBaseHeight * playerScale * 0.10
-        let expandedCompositionOffset = model.isArtworkExpanded
-            ? displayedArtworkSize * 0.10
-            : 0
-        return lockScreenPlayerYPosition + lowerPlayerOffset + expandedCompositionOffset +
-            (model.isArtworkExpanded ? expandedPlayerShift : 0)
+        let lowerPlayerOffset = 154 * 1.10 * 0.10
+        let expandedOffset = model.isArtworkExpanded ? displayedArtworkSize * 0.10 + 18 : 0
+        return lockScreenPlayerYPosition + lowerPlayerOffset + expandedOffset
     }
 
-    private var displayedArtworkSize: CGFloat {
-        guard model.isArtworkExpanded else { return expandedArtworkSize }
-        return (expandedArtworkSize + expandedArtworkGrowth) * 1.05
+    private var hasPlayer: Bool {
+        settingsManager.showMusic && musicManager.hasNowPlayingContent
     }
 
     var body: some View {
+        let locked = model.state == .locked
         ZStack(alignment: .top) {
-            Color.clear
-                .allowsHitTesting(false)
-
-            if renderLockScreenPlayer && settingsManager.showMusic && musicManager.hasNowPlayingContent {
+            Color.clear.allowsHitTesting(false)
+            if hasPlayer {
                 LockScreenMusicPlayerView(
                     musicManager: musicManager,
                     settingsManager: settingsManager,
-                    isVisible: isLockScreenPlayerVisible,
+                    isVisible: locked,
                     isArtworkExpanded: model.isArtworkExpanded,
                     expandedArtworkSize: displayedArtworkSize,
-                    onExpandArtwork: expandArtwork,
-                    onCollapseArtwork: collapseArtwork
+                    onExpandArtwork: { setExpanded(true) },
+                    onCollapseArtwork: { setExpanded(false) }
                 )
                 .position(x: screenSize.width / 2, y: displayedPlayerYPosition)
-                .opacity(isLockScreenPlayerVisible ? 1 : 0)
-                .scaleEffect(isLockScreenPlayerVisible ? 1 : 0.99)
-                .offset(y: isLockScreenPlayerVisible ? 0 : 26)
-                .allowsHitTesting(isLockScreenPlayerVisible)
-                .zIndex(1)
+                .opacity(locked ? 1 : 0)
+                .offset(y: locked || reduceMotion ? 0 : 10)
+                .allowsHitTesting(locked)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: locked)
             }
-
         }
         .frame(width: screenSize.width, height: screenSize.height)
-        .ignoresSafeArea(.all)
-        .animation(.easeInOut(duration: playerHideAnimationDuration), value: showLockScreenPlayer)
-        .onAppear {
-            displayedState = model.state
-            renderLockScreenPlayer = model.state == .locked
-            showLockScreenPlayer = model.state == .locked
-            lastHandledState = model.state
-            restoreExpandedArtworkIfNeeded()
-        }
-        .onChange(of: model.state) { _, newValue in
-            handleStateChange(newValue)
-        }
-        .onChange(of: musicManager.wallpaperArtworkRevision) { _, _ in
-            handleWallpaperArtworkRevision()
-        }
-        .onChange(of: musicManager.hasNowPlayingContent) { _, hasNowPlayingContent in
-            if !hasNowPlayingContent {
-                artworkTransitionID = UUID()
-                model.isArtworkExpanded = false
-                wallpaperManager.restore()
+        .ignoresSafeArea()
+        .onAppear { syncArtwork() }
+        .onChange(of: model.state) { _, state in
+            if state == .locked {
+                syncArtwork()
+            } else if settingsManager.enableLockSound {
+                UnlockSoundPlayer.shared.play()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWorkspace.sessionDidBecomeActiveNotification)) { _ in
-            hideLockScreenPlayerForUnlock()
-        }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: NSNotification.Name("com.apple.screenIsUnlocked"))) { _ in
-            hideLockScreenPlayerForUnlock()
-        }
-        .onDisappear {
-            cancelPendingTasks()
-            model.isArtworkExpanded = false
-            wallpaperManager.restore()
-        }
+        .onChange(of: hasPlayer) { _, _ in syncArtwork() }
+        .onChange(of: musicManager.wallpaperArtworkRevision) { _, _ in syncArtwork() }
     }
 
-    @MainActor
-    private func handleStateChange(_ newValue: LockScreenOverlayState) {
-        guard lastHandledState != newValue else { return }
-        lastHandledState = newValue
-
-        cancelPendingTasks()
-
-        switch newValue {
-        case .locked:
-            withAnimation(.easeOut(duration: playerHideAnimationDuration)) {
-                renderLockScreenPlayer = true
-                showLockScreenPlayer = true
-                displayedState = .locked
-            }
-            restoreExpandedArtworkIfNeeded()
-
-        case .music:
-            model.isArtworkExpanded = false
-            wallpaperManager.restore()
-
-            guard displayedState == .locked else {
-                showLockScreenPlayer = false
-
-                withAnimation(.smooth(
-                    duration: LockScreenTransitionTiming.overlayFadeDuration,
-                    extraBounce: 0
-                )) {
-                    displayedState = .music
-                }
-                return
-            }
-
-            displayedState = .locked
-
-            hideLockScreenPlayerForUnlock()
-
-            let newOpenLockTask = DispatchWorkItem {
-                if settingsManager.enableLockSound {
-                    UnlockSoundPlayer.shared.play()
-                }
-            }
-
-            let newCompleteTask = DispatchWorkItem {
-                withAnimation(.smooth(
-                    duration: LockScreenTransitionTiming.overlayFadeDuration,
-                    extraBounce: 0
-                )) {
-                    displayedState = .music
-                }
-            }
-
-            openLockTask = newOpenLockTask
-            completeTask = newCompleteTask
-
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + LockScreenTransitionTiming.unlockIconDelay,
-                execute: newOpenLockTask
-            )
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + LockScreenTransitionTiming.overlayFadeStartDelay,
-                execute: newCompleteTask
-            )
-        }
+    private func setExpanded(_ expanded: Bool) {
+        guard model.state == .locked else { return }
+        model.prefersExpandedArtwork = expanded
+        syncArtwork()
     }
 
-    @MainActor
-    private func cancelPendingTasks() {
-        openLockTask?.cancel()
-        openLockTask = nil
-
-        completeTask?.cancel()
-        completeTask = nil
-
-        removePlayerTask?.cancel()
-        removePlayerTask = nil
-
-        artworkTransitionID = UUID()
-    }
-
-    @MainActor
-    private func hideLockScreenPlayerForUnlock() {
-        guard showLockScreenPlayer || renderLockScreenPlayer else { return }
-        removePlayerTask?.cancel()
-        artworkTransitionID = UUID()
-
-        if showLockScreenPlayer {
-            withAnimation(.easeInOut(duration: playerHideAnimationDuration)) {
-                model.isArtworkExpanded = false
-                showLockScreenPlayer = false
-            }
-            wallpaperManager.restore()
-        } else {
-            model.isArtworkExpanded = false
-            wallpaperManager.restore()
-        }
-
-        let newRemovePlayerTask = DispatchWorkItem {
-            guard model.state == .music else { return }
-            renderLockScreenPlayer = false
-            removePlayerTask = nil
-        }
-
-        removePlayerTask = newRemovePlayerTask
-        DispatchQueue.main.asyncAfter(deadline: .now() + playerHideAnimationDuration + 0.02, execute: newRemovePlayerTask)
-    }
-
-    private func applyArtworkWallpaper(
-        artwork: NSImage,
-        onReadyToApply: @escaping @MainActor (NSImage?) -> Void = { _ in }
-    ) {
-        wallpaperManager.apply(
-            artwork: artwork,
-            on: wallpaperScreen,
-            onReadyToApply: onReadyToApply
-        )
-    }
-
-    @MainActor
-    private func expandArtwork() {
-        guard let artwork = musicManager.wallpaperArtworkImage ?? musicManager.artworkImage else { return }
-
-        model.prefersExpandedArtwork = true
-        applyExpandedArtwork(artwork)
-    }
-
-    @MainActor
-    private func collapseArtwork() {
-        guard model.isArtworkExpanded || model.prefersExpandedArtwork else { return }
-
-        let transitionID = UUID()
-        artworkTransitionID = transitionID
-        model.prefersExpandedArtwork = false
-        withAnimation(.smooth(
-            duration: artworkCollapseAnimationDuration,
-            extraBounce: 0
-        )) {
-            model.isArtworkExpanded = false
-        }
-
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + artworkCollapseAnimationDuration
-        ) {
-            guard artworkTransitionID == transitionID,
-                  !model.prefersExpandedArtwork else { return }
-            wallpaperManager.restoreAnimated()
-        }
-    }
-
-    @MainActor
-    private func restoreExpandedArtworkIfNeeded() {
-        guard model.prefersExpandedArtwork,
-              model.state == .locked,
-              musicManager.wallpaperArtworkIdentity == musicManager.currentTrackIdentity,
-              let artwork = musicManager.wallpaperArtworkImage ?? musicManager.artworkImage else {
-            return
-        }
-
-        applyExpandedArtwork(artwork)
-    }
-
-    @MainActor
-    private func handleWallpaperArtworkRevision() {
-        guard model.prefersExpandedArtwork,
-              model.state == .locked else { return }
-
-        guard !musicManager.wallpaperArtworkIdentity.isEmpty,
-              musicManager.wallpaperArtworkIdentity == musicManager.currentTrackIdentity,
-              let artwork = musicManager.wallpaperArtworkImage else {
-            artworkTransitionID = UUID()
-            withAnimation(.smooth(duration: 0.24, extraBounce: 0)) {
-                model.isArtworkExpanded = false
-            }
-            wallpaperManager.restoreAnimated()
-            return
-        }
-
-        applyExpandedArtwork(artwork)
-    }
-
-    @MainActor
-    private func applyExpandedArtwork(_ artwork: NSImage) {
-        let transitionID = UUID()
-        artworkTransitionID = transitionID
-
-        applyArtworkWallpaper(artwork: artwork) { _ in
-            guard artworkTransitionID == transitionID,
-                  model.prefersExpandedArtwork,
-                  model.state == .locked,
-                  displayedState == .locked else { return }
-
-            guard !model.isArtworkExpanded else { return }
-            withAnimation(.smooth(duration: 0.30, extraBounce: 0)) {
-                model.isArtworkExpanded = true
-            }
+    private func syncArtwork() {
+        guard model.state == .locked else { return }
+        let available = hasPlayer && musicManager.wallpaperArtworkImage != nil &&
+            musicManager.wallpaperArtworkIdentity == musicManager.currentTrackIdentity
+        withAnimation(reduceMotion ? nil : LockScreenTransitionTiming.artworkAnimation) {
+            model.syncExpandedArtwork(available: available)
         }
     }
 }

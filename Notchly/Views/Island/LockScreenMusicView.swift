@@ -140,7 +140,7 @@ struct LockScreenMusicView: View {
                 if reduceMotion {
                     hasAppeared = true
                 } else {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.88, blendDuration: 0.04)) {
+                    withAnimation(.smooth(duration: 0.34)) {
                         hasAppeared = true
                     }
                 }
@@ -242,21 +242,13 @@ struct LockScreenMusicView: View {
             .accessibilityLabel("Audio activity")
         }
         .frame(height: 48)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0), value: isArtworkExpanded)
     }
 
     private var artworkView: some View {
         ZStack {
             if let artwork = track.artwork {
-                Image(nsImage: artwork)
-                    .resizable()
-                    .interpolation(.high)
-                    .antialiased(true)
-                    .aspectRatio(contentMode: .fill)
+                artworkSurface(artwork, expanded: false)
                     .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.18), radius: 4, x: 0, y: 2)
-                    .matchedGeometryEffect(id: "lock-screen-artwork", in: artworkNamespace)
             } else {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.white.opacity(0.10))
@@ -292,36 +284,36 @@ struct LockScreenMusicView: View {
            let artwork = track.artwork,
            let onCollapseArtwork {
             Button(action: onCollapseArtwork) {
-                ZStack {
-                    Image(nsImage: artwork)
-                        .resizable()
-                        .interpolation(.high)
-                        .antialiased(true)
-                        .scaledToFill()
-                        .frame(width: expandedArtworkSize, height: expandedArtworkSize)
-                        .id(track.id)
-                        .transition(expandedArtworkTrackTransition)
-                }
-                .frame(width: expandedArtworkSize, height: expandedArtworkSize)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                }
-                .matchedGeometryEffect(id: "lock-screen-artwork", in: artworkNamespace)
-                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .animation(
-                    reduceMotion ? nil : .smooth(duration: 0.28, extraBounce: 0),
-                    value: track.id
-                )
+                artworkSurface(artwork, expanded: true)
+                    .frame(width: expandedArtworkSize, height: expandedArtworkSize)
+                    .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: track.id)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Collapse \(title) artwork")
         }
     }
 
+    private func artworkSurface(_ artwork: NSImage, expanded: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: expanded ? 24 : 10, style: .continuous)
+        return Color.clear
+            .overlay {
+                Image(nsImage: artwork)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .scaledToFill()
+                    .id(track.id)
+                    .transition(expanded ? expandedArtworkTrackTransition : .opacity)
+            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(expanded ? 0.14 : 0), lineWidth: 1) }
+            .shadow(color: .black.opacity(expanded ? 0 : 0.18), radius: 4, y: 2)
+            .matchedGeometryEffect(id: "lock-screen-artwork", in: artworkNamespace)
+    }
+
     private var expandedArtworkTrackTransition: AnyTransition {
-        let distance = expandedArtworkSize * 0.45
+        let distance = expandedArtworkSize * 0.18
         let insertionOffset = artworkTransitionDirection == .forward ? distance : -distance
 
         return .asymmetric(

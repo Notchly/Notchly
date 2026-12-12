@@ -133,6 +133,7 @@ final class SkyLightOverlayController {
         lockScreenWindowController = nil
         lockScreenWindowIsInteractive = nil
         environment.lockScreenOverlayModel.isArtworkExpanded = false
+        environment.lockScreenWallpaperManager.hide()
         currentScreenID = nil
         currentScreen = nil
         unlockedScreenFrames.removeAll()
@@ -223,6 +224,7 @@ final class SkyLightOverlayController {
 
             if environment.lockScreenOverlayModel.state == .locked,
                let lockScreenWindow = lockScreenWindowController?.window {
+                updateLockScreenBackdrop()
                 let nextFrame = lockScreenWindowFrame(for: screen)
                 if !framesMatchOnBackingGrid(
                     lockScreenWindow.frame,
@@ -261,15 +263,16 @@ final class SkyLightOverlayController {
             lockScreenWindowCloseTask = nil
             setIslandHiddenForFullscreen(false, on: screen)
             showIslandWindow(on: screen)
+            updateLockScreenBackdrop()
             showLockScreenWindow(on: screen)
             lockScreenWindowController?.window?.ignoresMouseEvents =
                 !(lockScreenWindowIsInteractive ?? false)
 
         case .music:
+            environment.lockScreenWallpaperManager.hide()
             lockScreenWindowController?.window?.ignoresMouseEvents = true
             if lockScreenWindowController == nil {
                 environment.lockScreenOverlayModel.isArtworkExpanded = false
-                environment.lockScreenWallpaperManager.restore()
                 showIslandWindow(on: screen)
             } else {
                 showIslandWindow(on: screen)
@@ -291,6 +294,14 @@ final class SkyLightOverlayController {
         }
     }
 
+    private func updateLockScreenBackdrop() {
+        environment.lockScreenWallpaperManager.show(
+            model: environment.lockScreenOverlayModel,
+            musicManager: environment.musicManager,
+            settingsManager: environment.settingsManager
+        )
+    }
+
     private func showLockScreenWindow(on screen: NSScreen) {
         guard lockScreenWindowController == nil else { return }
 
@@ -305,8 +316,6 @@ final class SkyLightOverlayController {
                 model: environment.lockScreenOverlayModel,
                 settingsManager: environment.settingsManager,
                 musicManager: environment.musicManager,
-                wallpaperManager: environment.lockScreenWallpaperManager,
-                wallpaperScreen: screen,
                 screenSize: windowFrame.size,
                 lockScreenPlayerYPosition: playerYPosition,
                 expandedArtworkSize: expandedArtworkSize
@@ -387,7 +396,6 @@ final class SkyLightOverlayController {
 
             self.currentScreen = screen
             self.environment.lockScreenOverlayModel.isArtworkExpanded = false
-            self.environment.lockScreenWallpaperManager.restore()
             self.lockScreenWindowController?.close()
             self.lockScreenWindowController = nil
             self.lockScreenWindowIsInteractive = nil

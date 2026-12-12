@@ -6,6 +6,7 @@
 //
 
 import Combine
+import SwiftUI
 
 enum LockScreenOverlayState: Equatable {
     case locked
@@ -13,11 +14,10 @@ enum LockScreenOverlayState: Equatable {
 }
 
 enum LockScreenTransitionTiming {
-    static let unlockIconDelay: TimeInterval = 0.02
+    static let artworkDuration: TimeInterval = 0.40
+    static let artworkAnimation = Animation.smooth(duration: artworkDuration, extraBounce: 0)
     static let islandMorphDuration: TimeInterval = 0.42
     static let unlockMorphDuration: TimeInterval = 0.56
-    static let overlayFadeStartDelay = unlockMorphDuration
-    static let overlayFadeDuration: TimeInterval = 0.12
     static let windowCloseDelayMilliseconds = 740
 }
 
@@ -26,4 +26,14 @@ final class LockScreenOverlayModel: ObservableObject {
     @Published var state: LockScreenOverlayState = .music
     @Published var isArtworkExpanded = false
     @Published var prefersExpandedArtwork = false
+
+    func syncExpandedArtwork(available: Bool) {
+        guard state == .locked else { return }
+        let expanded = prefersExpandedArtwork && available
+        if isArtworkExpanded != expanded { isArtworkExpanded = expanded }
+    }
+
+    var showsArtworkBackdrop: Bool {
+        state == .locked && isArtworkExpanded
+    }
 }

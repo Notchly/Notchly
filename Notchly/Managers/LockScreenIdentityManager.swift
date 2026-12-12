@@ -165,7 +165,7 @@ final class LockScreenIdentityManager: ObservableObject {
             identityReleaseTask = Task { @MainActor [weak self] in
                 // Keep the native identity hidden until the artwork/player
                 // collapse animation has reached its final geometry.
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .seconds(LockScreenTransitionTiming.artworkDuration))
                 guard !Task.isCancelled, let self else { return }
                 self.identityReleaseTask = nil
                 self.desiredHidden = false
