@@ -11,7 +11,7 @@
 	<key>SUFeedURL</key>
 	<string>https://releases.notchly.xyz/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>l2ZsAtCTJHg1gN35SmnEm3RLlBJ3dYUW9s9a6hfS5xU=</string>
+	<string>F0VRtQ93MUctPYl+LlFLaH4nyYI0cP667VT9kxEIDTM=</string>
 	<key>SUScheduledCheckInterval</key>
 	<integer>21600</integer>
 </dict>
