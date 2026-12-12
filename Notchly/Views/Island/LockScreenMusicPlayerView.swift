@@ -41,7 +41,7 @@ struct LockScreenMusicPlayerView: View {
         LockScreenTrack(
             id: stableTrackID,
             title: displayTitle,
-            artist: displayArtist.isEmpty ? "Music" : displayArtist,
+            artist: musicManager.playbackFeedback ?? (displayArtist.isEmpty ? "Music" : displayArtist),
             artwork: musicManager.wallpaperArtworkImage ?? musicManager.artworkImage
         )
     }

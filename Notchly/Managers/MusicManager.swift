@@ -92,7 +92,13 @@ final class MusicManager: ObservableObject {
     private let activeSourceScanThrottle: TimeInterval = 1.2
     private let pausedSourceScanInterval = Duration.seconds(4)
 
-    init() {
+    @Published private(set) var playbackFeedback: String?
+    private let settingsManager: SettingsManager
+    private var commandTask: Task<Void, Never>?
+    private var feedbackTask: Task<Void, Never>?
+
+    init(settingsManager: SettingsManager) {
+        self.settingsManager = settingsManager
         bindMediaController()
         observePlayerTermination()
     }
@@ -145,6 +151,9 @@ final class MusicManager: ObservableObject {
 
     @MainActor
     func stop() {
+        commandTask?.cancel()
+        feedbackTask?.cancel()
+        playbackFeedback = nil
         startupTask?.cancel()
         startupTask = nil
         progressTask?.cancel()
@@ -277,6 +286,12 @@ final class MusicManager: ObservableObject {
                 clearsCurrentIfNoActiveSource: true
             )
             return
+        }
+
+        if playing || !allowsPausedSourceLookup {
+            activeSourceRefreshTask?.cancel()
+            activeSourceRefreshTask = nil
+            activeSourceRefreshShouldClearIfEmpty = false
         }
 
         if !playing, allowsPausedSourceLookup {
@@ -587,85 +602,107 @@ final class MusicManager: ObservableObject {
         }
     }
 
-    @MainActor
-    func openCurrentPlayerApp() {
-        let bundleIDs = candidatePlayerBundleIDs(for: sourceName)
-        let workspace = NSWorkspace.shared
+    func openCurrentPlayerApp() { perform(.open) }
+    func togglePlay() { perform(.toggle) }
+    func nextTrack() { perform(.next) }
+    func previousTrack() { perform(.previous) }
 
-        for bundleID in bundleIDs {
-            if let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-                runningApp.activate()
+    private func showPlaybackFeedback(_ message: String) {
+        feedbackTask?.cancel()
+        playbackFeedback = message
+        feedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.playbackFeedback = nil
+        }
+    }
+
+    private func perform(_ command: PlaybackCommand) {
+        let identity = currentTrackIdentity
+        commandTask?.cancel()
+        playbackFeedback = nil
+        commandTask = Task { [weak self] in
+            guard let self else { return }
+            let latest = await fetchCurrentTrackInfo()
+            guard !Task.isCancelled, currentTrackIdentity == identity else { return }
+
+            let freshID = latest?.payload.bundleIdentifier ?? ""
+            if let latest, hasDisplayableMetadata(latest.payload) {
+                let payload = latest.payload
+                let refresh = command.refresh(
+                    displayedID: currentPlayerBundleIdentifier,
+                    freshID: freshID,
+                    active: isPayloadPlaying(payload),
+                    sameTrack: payload.title == trackTitle && (payload.artist ?? "") == artistName
+                )
+                if refresh != .keepDisplayed { apply(latest, allowsPausedSourceLookup: false) }
+                if refresh == .changedPlayer {
+                    showPlaybackFeedback("Player changed. Try again.")
+                    return
+                }
+            }
+
+            let bundleID = currentPlayerBundleIdentifier
+            guard !bundleID.isEmpty else {
+                showPlaybackFeedback("Player unavailable")
                 return
             }
-        }
-
-        let configuration = NSWorkspace.OpenConfiguration()
-
-        for bundleID in bundleIDs {
-            if let appURL = workspace.urlForApplication(withBundleIdentifier: bundleID) {
-                workspace.openApplication(at: appURL, configuration: configuration) { _, _ in }
+            let players = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            let pid = freshID == bundleID ? latest?.payload.PID : nil
+            guard let player = players.first(where: { $0.processIdentifier == pid }) ?? players.first else {
+                showPlaybackFeedback("Player unavailable")
                 return
             }
+            let route = command.route(
+                bundleID: bundleID,
+                freshID: freshID,
+                musicEnabled: settingsManager.enableAppleMusicAppleScriptControl,
+                spotifyEnabled: settingsManager.enableSpotifyAppleScriptControl
+            )
+            let wasPlaying = isPlaying
+            let before = currentTrackIdentity
+            let position = playbackPosition
+            switch route {
+            case .activate:
+                if !player.activate() { showPlaybackFeedback("Couldn’t open player") }
+                return
+            case .unavailable:
+                showPlaybackFeedback("Player unavailable")
+                return
+            case .direct:
+                do {
+                    try await command.sendDirectly(to: player.processIdentifier, isMusic: currentSource == .appleMusic)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    showPlaybackFeedback((error as NSError).code == -1743 ? "Allow Automation in Settings" : "Player didn’t respond")
+                    return
+                }
+            case .system:
+                switch command {
+                case .toggle: mediaController.togglePlayPause()
+                case .previous: mediaController.previousTrack()
+                case .next: mediaController.nextTrack()
+                case .open: return
+                }
+            }
+
+            await verifyPlayback(command, track: before, wasPlaying: wasPlaying, position: position)
         }
     }
 
-    private func candidatePlayerBundleIDs(for sourceName: String) -> [String] {
-        let source = sourceName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-        switch source {
-        case "spotify":
-            return ["com.spotify.client"]
-
-        case "music", "apple music":
-            return ["com.apple.Music"]
-
-        case "google chrome", "chrome":
-            return ["com.google.Chrome"]
-
-        case "safari":
-            return ["com.apple.Safari"]
-
-        case "brave":
-            return ["com.brave.Browser"]
-
-        case "firefox":
-            return ["org.mozilla.firefox"]
-
-        case "microsoft edge", "edge":
-            return ["com.microsoft.edgemac"]
-
-        case "youtube", "youtube music", "yt music", "soundcloud", "deezer", "tidal":
-            return [
-                "com.google.Chrome",
-                "com.apple.Safari",
-                "com.brave.Browser",
-                "org.mozilla.firefox",
-                "com.microsoft.edgemac"
-            ]
-
-        default:
-            return [
-                "com.google.Chrome",
-                "com.apple.Safari",
-                "com.brave.Browser",
-                "org.mozilla.firefox",
-                "com.microsoft.edgemac",
-                "com.spotify.client",
-                "com.apple.Music"
-            ]
+    private func verifyPlayback(_ command: PlaybackCommand, track: String, wasPlaying: Bool, position: Double) async {
+        try? await Task.sleep(for: .milliseconds(850))
+        guard !Task.isCancelled, currentTrackIdentity == track else { return }
+        if command == .toggle, isPlaying != wasPlaying { return }
+        let refreshed = await fetchCurrentTrackInfo()
+        guard !Task.isCancelled, currentTrackIdentity == track else { return }
+        if let refreshed, refreshed.payload.bundleIdentifier == currentPlayerBundleIdentifier,
+           hasDisplayableMetadata(refreshed.payload) {
+            apply(refreshed, allowsPausedSourceLookup: false)
         }
-    }
-
-    func togglePlay() {
-        mediaController.togglePlayPause()
-    }
-
-    func nextTrack() {
-        mediaController.nextTrack()
-    }
-
-    func previousTrack() {
-        mediaController.previousTrack()
+        let changed = command == .toggle ? isPlaying != wasPlaying :
+            currentTrackIdentity != track || playbackPosition < position
+        if !changed { showPlaybackFeedback("No playback change detected") }
     }
 
     @MainActor
@@ -984,6 +1021,7 @@ final class MusicManager: ObservableObject {
 
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                guard !Task.isCancelled else { return }
                 self.activeSourceRefreshTask = nil
                 let shouldClearStaleSource = self.activeSourceRefreshShouldClearIfEmpty
                 self.activeSourceRefreshShouldClearIfEmpty = false

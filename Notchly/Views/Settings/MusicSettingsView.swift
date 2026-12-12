@@ -55,8 +55,8 @@ struct MusicSettingsView: View {
                     SettingsDivider()
 
                     SettingsToggleRow(
-                        title: "Spotify Shuffle Control",
-                        subtitle: "Allow Notchly to toggle shuffle directly in Spotify.",
+                        title: "Spotify Playback Control",
+                        subtitle: "Allow Notchly to control playback and shuffle directly in Spotify.",
                         isOn: $settingsManager.enableSpotifyAppleScriptControl
                     )
                     .disabled(!settingsManager.showMusic)
@@ -65,8 +65,8 @@ struct MusicSettingsView: View {
                     SettingsDivider()
 
                     SettingsToggleRow(
-                        title: "Apple Music Shuffle Control",
-                        subtitle: "Allow Notchly to toggle shuffle directly in Apple Music.",
+                        title: "Apple Music Playback Control",
+                        subtitle: "Allow Notchly to control playback and shuffle directly in Apple Music.",
                         isOn: $settingsManager.enableAppleMusicAppleScriptControl
                     )
                     .disabled(!settingsManager.showMusic)

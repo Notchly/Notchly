@@ -100,7 +100,7 @@ struct ExpandedMusicView: View {
                             .foregroundStyle(.white)
                             .lineLimit(1)
 
-                        Text(artist.isEmpty ? "Spotify" : artist)
+                        Text(artist.isEmpty ? sourceName : artist)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.white.opacity(0.7))
                             .lineLimit(1)
@@ -108,7 +108,7 @@ struct ExpandedMusicView: View {
 
                     Spacer()
 
-                    Text(sourceName.isEmpty ? "Spotify" : sourceName)
+                    Text(sourceName.isEmpty ? "Now Playing" : sourceName)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.5))
                 }

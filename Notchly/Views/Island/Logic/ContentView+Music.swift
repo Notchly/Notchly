@@ -140,7 +140,7 @@ extension ContentView {
                     artwork: musicManager.artworkImage,
                     artworkTransitionKey: artworkTransitionKey,
                     title: musicManager.trackTitle,
-                    artist: musicManager.artistName,
+                    artist: musicManager.playbackFeedback ?? musicManager.artistName,
                     sourceName: musicManager.sourceName,
                     isPlaying: musicManager.isPlaying,
                     isShuffleEnabled: musicManager.isShuffleEnabled,
