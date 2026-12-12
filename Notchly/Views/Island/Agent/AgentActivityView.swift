@@ -99,3 +99,31 @@ struct AgentActivityView: View {
     }
 
 }
+
+struct CodexRunningView: View {
+    let start: Date
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image("CodexAgentIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 14, height: 14)
+            Text(count > 1 ? "Codex running (\(count))" : "Codex running")
+            Text(start, style: .timer)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 58)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(.white)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .fixedSize()
+        .background(.black, in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+}

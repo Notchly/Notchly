@@ -211,7 +211,7 @@ struct CodexSettingsView: View {
                     AgentHookIntegrationRow(
                         title: "Codex Alerts",
                         manager: codexHookIntegrationManager,
-                        description: "Shows Codex approval and completion alerts using transparent local hooks."
+                        description: "Shows running tasks, elapsed time, approvals and completions. Review the hooks in Codex after installing."
                     )
 
                     SettingsDivider()
@@ -433,7 +433,7 @@ private struct AgentHookIntegrationRow<Manager: AgentHookIntegrationManaging>: V
 
             if isPreviewVisible {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Notchly only adds local hook commands. They write small status events and do not read prompts or responses.")
+                    Text("Notchly only adds local hook commands. They save status events and session identifiers locally, without saving prompts or responses.")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

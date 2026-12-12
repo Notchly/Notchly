@@ -29,6 +29,8 @@ struct AgentEvent: Identifiable, Equatable {
     let message: String?
     let ttl: TimeInterval
     let createdAt: Date
+    var sessionID: String = ""
+    var turnID: String = ""
 
     var sourceLabel: String {
         switch source.lowercased() {
@@ -50,12 +52,15 @@ private struct AgentEventPayload: Decodable {
     let title: String?
     let message: String?
     let ttl: TimeInterval?
+    let sessionID: String?
+    let turnID: String?
 }
 
 @MainActor
 final class AgentEventManager: ObservableObject {
     @Published private(set) var currentEvent: AgentEvent?
     @Published private(set) var eventID = 0
+    @Published private(set) var codexSessions = CodexSessions()
 
     private let settingsManager: SettingsManager
     private let fileManager = FileManager.default
@@ -128,6 +133,7 @@ final class AgentEventManager: ObservableObject {
 
     func stop() {
         stopFileWatcher()
+        codexSessions = CodexSessions()
         fallbackWatchTask?.cancel()
         fallbackWatchTask = nil
         clearTask?.cancel()
@@ -235,7 +241,7 @@ final class AgentEventManager: ObservableObject {
         }
     }
 
-    private func decodeEvents(from data: Data) {
+    func decodeEvents(from data: Data) {
         guard let rawText = String(data: data, encoding: .utf8) else { return }
 
         rawText
@@ -268,11 +274,34 @@ final class AgentEventManager: ObservableObject {
             title: normalizedTitle ?? defaultTitle(for: kind, source: source),
             message: message?.isEmpty == false ? message : nil,
             ttl: ttl,
-            createdAt: Date()
+            createdAt: Date(),
+            sessionID: payload.sessionID ?? "",
+            turnID: payload.turnID ?? ""
         )
     }
 
     private func showEvent(_ event: AgentEvent) {
+        if event.source.lowercased() == "codex" {
+            var sessions = codexSessions
+            guard sessions.receive(event) else { return }
+            if sessions != codexSessions { codexSessions = sessions }
+
+            if let approval = sessions.pendingApproval {
+                if currentEvent?.id != approval.id { present(approval) }
+                return
+            }
+            if event.kind == .started || event.kind == .progress || event.kind == .clear {
+                if let currentEvent, currentEvent.sessionID == event.sessionID,
+                   currentEvent.kind == .accessRequest || event.kind != .progress {
+                    clearCurrentEvent(for: event.source)
+                }
+                return
+            }
+        }
+        present(event)
+    }
+
+    private func present(_ event: AgentEvent) {
         if event.kind == .clear {
             clearCurrentEvent(for: event.source)
             return
@@ -287,7 +316,7 @@ final class AgentEventManager: ObservableObject {
             return
         }
 
-        if let lastShownEventKey,
+        if event.kind != .accessRequest, let lastShownEventKey,
            lastShownEventKey == eventKey,
            let lastShownEventDate,
            now.timeIntervalSince(lastShownEventDate) < max(event.ttl + 1, 3) {
@@ -314,7 +343,7 @@ final class AgentEventManager: ObservableObject {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard self?.currentEvent?.id == event.id else { return }
-                self?.currentEvent = nil
+                self?.currentEvent = self?.codexSessions.pendingApproval
                 self?.eventID += 1
                 self?.debugLog("cleared event source=\(event.source) kind=\(event.kind.rawValue)")
             }
@@ -330,7 +359,7 @@ final class AgentEventManager: ObservableObject {
 
         clearTask?.cancel()
         clearTask = nil
-        currentEvent = nil
+        currentEvent = codexSessions.pendingApproval
         eventID += 1
         debugLog("cleared event source=\(source) by hook")
     }
@@ -367,6 +396,8 @@ final class AgentEventManager: ObservableObject {
         [
             event.source.lowercased(),
             event.kind.rawValue,
+            event.sessionID,
+            event.turnID,
             event.title,
             event.message ?? ""
         ].joined(separator: "|")

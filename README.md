@@ -67,19 +67,18 @@ It adds music controls, battery status, lock screen support, focus animations, g
 - Focus mode animations.
 - Swipe gestures for quick interactions.
 - Multi-display behavior for primary screen setups.
-- Codex AI alerts for approval and task completion events.
+- Live Codex task status, approval requests and completion alerts.
 - Local-first design with no personal data collection.
 
 ## Codex AI Alerts
 
-Notchly can show alerts for Codex sessions.
+While the island is closed, **Codex running** shows the elapsed time since the oldest active task started. When multiple sessions are active, it also shows their count. A request for approval stays visible until work resumes or the turn ends. Running updates are silent.
 
-Enable it in **Settings → Codex**:
+1. In **Settings → AI Agents → Codex Alerts**, choose **Install Hook** or **Reinstall** to upgrade an older installation.
+2. Restart Codex and review the new hooks under **Settings → Hooks** or use `/hooks` in the CLI.
+3. Submit a new prompt. Notchly tracks turns as hook events arrive. It does not replay earlier conversations.
 
-1. Turn on **Codex Alerts**.
-2. Enable **Need Approval Sound** if you want approval alerts.
-3. Enable **Task Completed Sound** if you want completion alerts.
-4. Restart Codex so the local Stop hook can send completion events to Notchly.
+The local hook records status, session and turn identifiers in `~/Library/Application Support/Notchly/agent-events.jsonl`. It does not save prompts, responses or tool arguments. Use a current Codex version with support for interruption and session-end hooks.
 
 Preview: https://x.com/i/status/2061860955928100956
 

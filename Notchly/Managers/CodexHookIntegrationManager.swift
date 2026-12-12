@@ -21,31 +21,40 @@ final class CodexHookIntegrationManager: ObservableObject {
         return false
     }
 
+    private let hooks = [
+        ("UserPromptSubmit", "started"),
+        ("PreToolUse", "progress"),
+        ("PostToolUse", "progress"),
+        ("PreModelRequest", "started"),
+        ("PostModelRequest", "request_result"),
+        ("PermissionRequest", "approval"),
+        ("Interrupt", "cancelled"),
+        ("SessionEnd", "clear"),
+        ("Stop", "completed")
+    ]
+
+    private func hookCommand(_ action: String) -> String {
+        "\"\(hookScriptURL.path)\" \(action)"
+    }
+
+    private var hookBlocks: String {
+        hooks.map { name, action in
+            """
+            [[hooks.\(name)]]
+            [[hooks.\(name).hooks]]
+            type = "command"
+            command = '\(hookCommand(action))'
+            """
+        }.joined(separator: "\n\n")
+    }
+
     var configPreview: String {
         """
         [features]
         hooks = true
 
         # Notchly Codex alerts
-        [[hooks.Stop]]
-        [[hooks.Stop.hooks]]
-        type = "command"
-        command = '\(completedHookCommand)'
-
-        [[hooks.PermissionRequest]]
-        [[hooks.PermissionRequest.hooks]]
-        type = "command"
-        command = '\(approvalHookCommand)'
-
-        [[hooks.PreToolUse]]
-        [[hooks.PreToolUse.hooks]]
-        type = "command"
-        command = '\(approvedHookCommand)'
-
-        [[hooks.PostToolUse]]
-        [[hooks.PostToolUse.hooks]]
-        type = "command"
-        command = '\(approvedHookCommand)'
+        \(hookBlocks)
         """
     }
 
@@ -89,110 +98,27 @@ final class CodexHookIntegrationManager: ObservableObject {
             config = try String(contentsOf: codexConfigURL, encoding: .utf8)
         }
 
-        config = enableCodexHooks(in: config)
-        config = removeManagedHookBlocks(from: config)
-
-        config = appendHookBlockIfNeeded(
-            to: config,
-            eventName: "Stop",
-            command: completedHookCommand
-        )
-
-        config = appendHookBlockIfNeeded(
-            to: config,
-            eventName: "PermissionRequest",
-            command: approvalHookCommand
-        )
-
-        config = appendHookBlockIfNeeded(
-            to: config,
-            eventName: "PreToolUse",
-            command: approvedHookCommand
-        )
-
-        config = appendHookBlockIfNeeded(
-            to: config,
-            eventName: "PostToolUse",
-            command: approvedHookCommand
-        )
-
-        try config.write(to: codexConfigURL, atomically: true, encoding: .utf8)
+        try updatedConfig(config).write(to: codexConfigURL, atomically: true, encoding: .utf8)
     }
 
-    private func removeManagedHookBlocks(from config: String) -> String {
-        let lines = config.components(separatedBy: .newlines)
-        var keptLines: [String] = []
-        var pendingBlock: [String] = []
-        var isCapturingHookBlock = false
-
-        func flushPendingBlock() {
-            guard !pendingBlock.isEmpty else { return }
-
-            if pendingBlock.joined(separator: "\n").contains(hookScriptURL.path) {
-                pendingBlock.removeAll()
-                return
-            }
-
-            keptLines.append(contentsOf: pendingBlock)
-            pendingBlock.removeAll()
+    func updatedConfig(_ config: String) -> String {
+        var lines = enableCodexHooks(in: config).components(separatedBy: .newlines)
+        for index in lines.indices.reversed() where index < lines.count {
+            let handler = lines[index].trimmingCharacters(in: .whitespaces)
+            guard handler.hasPrefix("[[hooks."), handler.hasSuffix(".hooks]]"),
+                  index + 2 < lines.count,
+                  lines[index + 1].trimmingCharacters(in: .whitespaces) == "type = \"command\"",
+                  lines[index + 2].trimmingCharacters(in: .whitespaces).hasPrefix("command = '\"\(hookScriptURL.path)\" ")
+            else { continue }
+            let parent = handler.replacingOccurrences(of: ".hooks]]", with: "]]")
+            let next = lines.dropFirst(index + 3).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            let removeParent = index > 0 && lines[index - 1].trimmingCharacters(in: .whitespaces) == parent
+                && next?.trimmingCharacters(in: .whitespaces) != handler
+            lines.removeSubrange((removeParent ? index - 1 : index)...(index + 2))
         }
-
-        for line in lines {
-            let trimmedLine = line.trimmingCharacters(in: .whitespaces)
-            let isHookHeader = trimmedLine.hasPrefix("[[hooks.")
-
-            if isHookHeader {
-                flushPendingBlock()
-                isCapturingHookBlock = true
-                pendingBlock.append(line)
-                continue
-            }
-
-            if isCapturingHookBlock {
-                let startsRegularTable = trimmedLine.hasPrefix("[") &&
-                    trimmedLine.hasSuffix("]") &&
-                    !trimmedLine.hasPrefix("[[")
-
-                if startsRegularTable {
-                    flushPendingBlock()
-                    isCapturingHookBlock = false
-                    keptLines.append(line)
-                } else {
-                    pendingBlock.append(line)
-                }
-                continue
-            }
-
-            keptLines.append(line)
-        }
-
-        flushPendingBlock()
-
-        return keptLines
-            .joined(separator: "\n")
-            .replacingOccurrences(of: "\n\n\n", with: "\n\n")
-    }
-
-    private func appendHookBlockIfNeeded(to config: String, eventName: String, command: String) -> String {
-        guard !containsHookCommand(config, eventName: eventName, command: command) else { return config }
-
-        var updatedConfig = config
-        if !updatedConfig.isEmpty, !updatedConfig.hasSuffix("\n") {
-            updatedConfig += "\n"
-        }
-
-        if !updatedConfig.contains("# Notchly Codex alerts") {
-            updatedConfig += "\n# Notchly Codex alerts\n"
-        }
-
-        updatedConfig += """
-[[hooks.\(eventName)]]
-[[hooks.\(eventName).hooks]]
-type = "command"
-command = '\(command)'
-"""
-        updatedConfig += "\n"
-        return updatedConfig
+        lines.removeAll { $0 == "# Notchly Codex alerts" }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\n") + "\n\n# Notchly Codex alerts\n" + hookBlocks + "\n"
     }
 
     private func containsHookCommand(_ config: String, eventName: String, command: String) -> Bool {
@@ -246,7 +172,8 @@ command = '\(command)'
         if let existingIndex = lines[lines.index(after: featuresIndex)..<sectionEndIndex]
             .firstIndex(where: {
                 let trimmedLine = $0.trimmingCharacters(in: .whitespaces)
-                return trimmedLine.hasPrefix("hooks") || trimmedLine.hasPrefix("codex_hooks")
+                let key = trimmedLine.prefix { $0 != "=" }.trimmingCharacters(in: .whitespaces)
+                return key == "hooks" || key == "codex_hooks"
             }) {
             lines[existingIndex] = "hooks = true"
         } else {
@@ -263,65 +190,50 @@ command = '\(command)'
         }
 
         return config.contains("hooks = true") &&
-            config.contains(completedHookCommand) &&
-            containsHookCommand(config, eventName: "PermissionRequest", command: approvalHookCommand) &&
-            containsHookCommand(config, eventName: "PreToolUse", command: approvedHookCommand) &&
-            containsHookCommand(config, eventName: "PostToolUse", command: approvedHookCommand)
+            (try? String(contentsOf: hookScriptURL, encoding: .utf8)) == hookScript &&
+            hooks.allSatisfy { name, action in
+                containsHookCommand(config, eventName: name, command: hookCommand(action))
+            }
     }
 
-    private var completedHookCommand: String {
-        "\"\(hookScriptURL.path)\" completed"
-    }
+    var hookScript: String {
+        #"""
+        #!/usr/bin/perl
+        use strict;
+        use warnings;
+        use JSON::PP;
+        use File::Path qw(make_path);
 
-    private var approvalHookCommand: String {
-        "\"\(hookScriptURL.path)\" approval"
-    }
+        my $action = shift // '';
+        my $input = eval { local $/; decode_json(<STDIN>) };
+        exit 0 unless ref($input) eq 'HASH';
+        my $session = $input->{session_id} // '';
+        my $turn = $input->{turn_id} // '';
+        exit 0 if ref($session) || ref($turn) || length($session) > 256 || length($turn) > 256;
 
-    private var approvedHookCommand: String {
-        "\"\(hookScriptURL.path)\" approved"
-    }
-
-    private var hookScript: String {
-        """
-#!/bin/sh
-set -eu
-
-event_type="${1:-completed}"
-events_dir="$HOME/Library/Application Support/Notchly"
-events_file="$events_dir/agent-events.jsonl"
-
-mkdir -p "$events_dir"
-
-case "$event_type" in
-  completed|stop)
-    type="completed"
-    title="Task completed"
-    message="Codex finished"
-    ;;
-  failed)
-    type="failed"
-    title="Task failed"
-    message="Codex failed"
-    ;;
-  approval|access_request|notification|permission_request)
-    type="access_request"
-    title="Need approval"
-    message="Codex is awaiting approval"
-    ;;
-  approved|clear|pre_tool_use|pretooluse|post_tool_use|posttooluse)
-    type="clear"
-    title=""
-    message=""
-    ;;
-  *)
-    type="completed"
-    title="Task completed"
-    message="Codex finished"
-    ;;
-esac
-
-printf '{"source":"codex","type":"%s","title":"%s","message":"%s","ttl":3}\\n' "$type" "$title" "$message" >> "$events_file"
-"""
+        my $name = $input->{hook_event_name} // '';
+        exit 0 if $input->{agent_id} && $name =~ /ModelRequest$/;
+        if ($action eq 'request_result') {
+            $action = $input->{status} // '';
+            exit 0 unless $action eq 'failed';
+        }
+        if ($action eq 'completed') {
+            my $status = $input->{status} // '';
+            $action = $status if $status eq 'cancelled' || $status eq 'failed';
+        }
+        my %types = (
+            started => 'started', progress => 'progress', approved => 'progress',
+            approval => 'access_request', clear => 'clear', completed => 'completed',
+            failed => 'failed', cancelled => 'cancelled'
+        );
+        exit 0 unless exists $types{$action};
+        my $event = { source => 'codex', type => $types{$action}, sessionID => $session, turnID => $turn };
+        $event->{title} = 'Request failed' if $name eq 'PostModelRequest';
+        my $dir = "$ENV{HOME}/Library/Application Support/Notchly";
+        make_path($dir);
+        open my $out, '>>', "$dir/agent-events.jsonl" or die $!;
+        print $out encode_json($event), "\n";
+        """#
     }
 
     private var codexConfigDirectoryURL: URL {

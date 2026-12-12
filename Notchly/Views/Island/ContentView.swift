@@ -113,7 +113,14 @@ struct ContentView: View {
                 .zIndex(10)
             } else {
                 activeModuleView
-                    .padding(.top, 0)
+                    .overlay(alignment: .bottom) {
+                        if status == .closed, activeAgentEvent == nil, !showChargingPop,
+                           let start = agentEventManager.codexSessions.oldestStart {
+                            CodexRunningView(start: start, count: agentEventManager.codexSessions.count)
+                                .offset(y: 30)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .zIndex(10)
                     .scaleEffect(hoverScale, anchor: .top)
                     .onHover { hovering in
