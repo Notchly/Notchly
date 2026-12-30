@@ -12,74 +12,64 @@ struct WhatsNewView: View {
     let dismiss: () -> Void
 
     var body: some View {
-        ZStack {
-            SettingsBackground()
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(spacing: 8) {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .frame(width: 64, height: 64)
+                            .accessibilityHidden(true)
+                        Text("Notchly \(release.version)")
+                            .font(.title.bold())
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    .frame(maxWidth: .infinity)
 
-            VStack(spacing: 0) {
-                header
+                    ForEach(release.features) { feature in
+                        HStack(alignment: .top, spacing: 16) {
+                            Image(systemName: feature.symbolName)
+                                .font(.title)
+                                .foregroundStyle(.tint)
+                                .frame(width: 32)
+                                .accessibilityHidden(true)
 
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(release.features.enumerated()), id: \.element.id) { index, feature in
-                            featureRow(feature)
-
-                            if index < release.features.count - 1 {
-                                Divider()
-                                    .opacity(0.35)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(feature.title)
+                                    .font(.headline)
+                                Text(feature.description)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        .accessibilityElement(children: .combine)
                     }
-                    .padding(.horizontal, 20)
                 }
-                .background(.black.opacity(0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .padding(.horizontal, 36)
-
-                Spacer(minLength: 20)
-
-                Button("Continue", action: dismiss)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
-                    .padding(.bottom, 26)
+                .frame(maxWidth: 500, alignment: .leading)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 20)
             }
+
+            Divider()
+            Button("Continue", action: dismiss)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .padding()
         }
-        .frame(width: 560, height: 500)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 400, minHeight: 360)
     }
+}
 
-    private var header: some View {
-        VStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 58, height: 58)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            VStack(spacing: 5) {
-                Text("What's New in Notchly")
-                    .font(.system(size: 27, weight: .bold, design: .rounded))
-
-                Text("Version \(release.version)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
+private extension WhatsNewRelease.Feature {
+    var symbolName: String {
+        switch id {
+        case "network-status": "wifi"
+        case "personal-hotspot": "personalhotspot"
+        case "network-transitions": "waveform"
+        case "network-setting": "switch.2"
+        case "reliability": "checkmark.seal"
+        default: "sparkles"
         }
-        .padding(.top, 44)
-        .padding(.bottom, 24)
-    }
-
-    private func featureRow(_ feature: WhatsNewRelease.Feature) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(feature.title)
-                .font(.system(size: 15, weight: .semibold))
-
-            Text(feature.description)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 13)
     }
 }

@@ -10,69 +10,27 @@ import SwiftUI
 struct BrightnessSettingsView: View {
     @ObservedObject var settingsManager: SettingsManager
 
-    private var displayStyleBinding: Binding<StatusDisplayStyle> {
-        Binding(
-            get: { settingsManager.brightnessDisplayStyle },
-            set: { settingsManager.brightnessDisplayStyle = $0 }
-        )
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    SettingsToggleRow(
-                        title: "Brightness",
-                        subtitle: "Show a small island status when you change display brightness manually.",
-                        isOn: $settingsManager.showBrightnessStatus
-                    )
+        Form {
+            SettingsToggleRow(
+                title: "Brightness",
+                subtitle: "Show the brightness level in the island when you adjust your display.",
+                isOn: $settingsManager.showBrightnessStatus
+            )
 
-                    SettingsDivider()
+            SettingsDisplayStylePicker(selection: $settingsManager.brightnessDisplayStyle)
+                .disabled(!settingsManager.showBrightnessStatus)
 
-                    SettingsDisplayStylePicker(
-                        title: "Display Style",
-                        subtitle: "Choose either a compact line or a numeric percentage.",
-                        selection: displayStyleBinding
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .disabled(!settingsManager.showBrightnessStatus)
-                    .opacity(settingsManager.showBrightnessStatus ? 1 : 0.45)
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Line Width")
-                                    .font(.system(size: 13, weight: .medium))
-
-                                Text("Adjust how much room the brightness line uses.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer()
-
-                            Text("\(Int(settingsManager.brightnessLineWidth))px")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-
-                        Slider(
-                            value: $settingsManager.brightnessLineWidth,
-                            in: 20...40,
-                            step: 2
-                        )
-                        .disabled(!settingsManager.showBrightnessStatus || settingsManager.brightnessDisplayStyle != .line)
-                        .opacity(settingsManager.showBrightnessStatus && settingsManager.brightnessDisplayStyle == .line ? 1 : 0.45)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-            }
+            SettingsSliderRow(
+                title: "Line Width",
+                subtitle: "Adjust the width of the brightness indicator.",
+                value: $settingsManager.brightnessLineWidth,
+                range: 20...40,
+                step: 2,
+                displayValue: "\(Int(settingsManager.brightnessLineWidth)) px"
+            )
+            .disabled(!settingsManager.showBrightnessStatus || settingsManager.brightnessDisplayStyle != .line)
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .formStyle(.grouped)
     }
 }

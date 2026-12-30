@@ -12,118 +12,70 @@ struct AgentActivityView: View {
     let size: CGSize
 
     var body: some View {
-        Group {
-            if event != nil {
-                VStack(spacing: 6) {
-                    HStack(spacing: 10) {
-                        sourceIcon
-                    }
+        if let event {
+            VStack(spacing: 6) {
+                AgentSourceIcon(source: event.source)
+                    .font(.title3)
+                    .frame(width: 22, height: 22)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .semibold))
-
-                        Text(secondaryText)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .padding(.horizontal, 12)
-                .frame(width: size.width, height: size.height, alignment: .top)
+                Label(event.title, systemImage: symbol(for: event.kind))
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
             }
-        }
-        .allowsHitTesting(false)
-    }
-
-    private var secondaryText: String {
-        event?.title ?? "Task completed"
-    }
-
-    @ViewBuilder
-    private var sourceIcon: some View {
-        switch event?.source.lowercased() {
-        case "codex":
-            Image("CodexAgentIcon")
-                .resizable()
-                .renderingMode(.original)
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-        case "cursor":
-            Image("CursorAgentIcon")
-                .resizable()
-                .renderingMode(.original)
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-        case "claude":
-            Image(systemName: "sparkles")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(red: 0.85, green: 0.48, blue: 0.32))
-                .frame(width: 22, height: 22)
-        default:
-            Image(systemName: sourceIconName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(sourceIconColor)
-                .frame(width: 22, height: 22)
+            .padding(.horizontal, 12)
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(event.sourceLabel), \(event.title)")
+            .allowsHitTesting(false)
         }
     }
 
-    private var sourceIconName: String {
-        guard let source = event?.source.lowercased() else { return "sparkles" }
-
-        switch source {
-        case "codex":
-            return "terminal.fill"
-        case "cursor":
-            return "cursorarrow"
-        case "claude":
-            return "sparkles"
-        default:
-            return "sparkles"
+    private func symbol(for kind: AgentEventKind) -> String {
+        switch kind {
+        case .completed: "checkmark.circle.fill"
+        case .accessRequest: "hand.raised.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        case .waiting: "ellipsis.message"
+        case .cancelled: "xmark.circle"
+        case .started, .progress: "bolt.fill"
+        case .clear, .notification: "bell.fill"
         }
     }
-
-    private var sourceIconColor: Color {
-        switch event?.source.lowercased() {
-        case "codex":
-            return Color(red: 0.50, green: 0.80, blue: 1.0)
-        case "cursor":
-            return Color(red: 0.62, green: 0.72, blue: 1.0)
-        case "claude":
-            return Color(red: 0.85, green: 0.48, blue: 0.32)
-        default:
-            return .white.opacity(0.78)
-        }
-    }
-
 }
 
-struct CodexRunningView: View {
-    let start: Date
-    let count: Int
+struct AgentSourceIcon: View {
+    let source: String
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image("CodexAgentIcon")
+        switch source.lowercased() {
+        case "grokbot":
+            GrokBotIcon()
+        case "codex", "cursor":
+            Image(source.lowercased() == "cursor" ? "CursorAgentIcon" : "CodexAgentIcon")
                 .resizable()
+                .renderingMode(.original)
                 .scaledToFit()
-                .frame(width: 14, height: 14)
-            Text(count > 1 ? "Codex running (\(count))" : "Codex running")
-            Text(start, style: .timer)
-                .monospacedDigit()
+        case "claude":
+            Image(systemName: "sparkles")
+                .foregroundStyle(.orange)
+        default:
+            Image(systemName: "terminal")
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 58)
         }
-        .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(.white)
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .fixedSize()
-        .background(.black, in: Capsule())
-        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct GrokBotIcon: View {
+    private static let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: GrokBotNotificationMonitor.bundleID)
+        .map { NSWorkspace.shared.icon(forFile: $0.path) }
+
+    var body: some View {
+        if let icon = Self.icon {
+            Image(nsImage: icon).resizable().scaledToFit()
+        } else {
+            Image(systemName: "bubble.left.fill")
+        }
     }
 }

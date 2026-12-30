@@ -8,6 +8,7 @@
 import SwiftUI
 import AppKit
 
+@MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let settingsManager: SettingsManager
@@ -34,59 +35,50 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func show() {
         settingsManager.refreshLaunchAtLoginStatus()
 
-        if let window {
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            window.orderFrontRegardless()
-            return
-        }
+        let window = window ?? makeWindow()
+        self.window = window
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
 
+    private func makeWindow() -> NSWindow {
+        let initialSize = NSSize(width: 860, height: 680)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: initialSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
         let rootView = SettingsView(
             settingsManager: settingsManager,
             codexHookIntegrationManager: codexHookIntegrationManager,
             claudeHookIntegrationManager: claudeHookIntegrationManager,
             cursorHookIntegrationManager: cursorHookIntegrationManager,
-            lockScreenIdentityManager: lockScreenIdentityManager
+            lockScreenIdentityManager: lockScreenIdentityManager,
+            onTitleChange: { [weak window] title in window?.title = title }
         )
-            .ignoresSafeArea(.container, edges: .top)
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 680),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-
+        window.toolbarStyle = .unified
+        window.tabbingMode = .disallowed
         window.delegate = self
-        window.center()
         window.title = "Settings"
         window.isReleasedWhenClosed = false
-
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.toolbar = nil
-
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = true
-        window.isMovableByWindowBackground = false
-
-        window.standardWindowButton(.miniaturizeButton)?.isEnabled = false
-        window.standardWindowButton(.zoomButton)?.isEnabled = false
-
-        window.contentView = NSHostingView(rootView: rootView)
-
-        self.window = window
-
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
+        window.contentViewController = NSHostingController(rootView: rootView)
+        // Attaching the hosting controller sizes the window to the form's minimum.
+        window.setContentSize(initialSize)
+        window.center()
+        return window
     }
 
     func windowWillClose(_ notification: Notification) {
         window = nil
-        NSApp.setActivationPolicy(.accessory)
+        let closingWindow = notification.object as? NSWindow
+        let hasOtherWindow = NSApp.windows.contains { candidate in
+            candidate !== closingWindow && candidate.level == .normal &&
+                (candidate.isVisible || candidate.isMiniaturized)
+        }
+        if !hasOtherWindow {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }

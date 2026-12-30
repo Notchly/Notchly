@@ -60,7 +60,7 @@ private final class IdentityPreferenceController: @unchecked Sendable {
 
     init() {
         queue.sync {
-            recoverInterruptedSessionIfNeeded()
+            try? restoreIfNeeded()
         }
     }
 
@@ -97,16 +97,13 @@ private final class IdentityPreferenceController: @unchecked Sendable {
         guard !activeLeases.contains(leaseID) else { return }
 
         if activeLeases.isEmpty {
+            // A previous restore can fail during shutdown. Never replace its
+            // baseline with the still-hidden value on the next connection.
+            try restoreIfNeeded()
             let originalValue = try readHiddenPreference()
             try persistRestorationState(originalValue)
-
-            do {
-                try writeHiddenPreference(true)
-                baseline = originalValue
-            } catch {
-                try? FileManager.default.removeItem(at: IdentityHelperConstants.stateFile)
-                throw error
-            }
+            baseline = originalValue
+            try writeHiddenPreference(true)
         }
 
         activeLeases.insert(leaseID)
@@ -115,26 +112,19 @@ private final class IdentityPreferenceController: @unchecked Sendable {
     private func releaseLease(_ leaseID: UUID) throws {
         activeLeases.remove(leaseID)
         guard activeLeases.isEmpty else { return }
-
-        let restorationValue: IdentityPreferenceBaseline?
-        if let baseline {
-            restorationValue = baseline
-        } else {
-            restorationValue = try readRestorationState()
-        }
-        guard let restorationValue else { return }
-
-        try writeHiddenPreference(restorationValue.hidden)
-        baseline = nil
-        try? FileManager.default.removeItem(at: IdentityHelperConstants.stateFile)
+        try restoreIfNeeded()
     }
 
-    private func recoverInterruptedSessionIfNeeded() {
-        guard let restorationValue = try? readRestorationState() else {
-            return
+    private func restoreIfNeeded() throws {
+        guard let original = try baseline ?? readRestorationState() else { return }
+        // Deleting an already-absent key with defaults returns a failure.
+        // Accept it only if the stored preference actually matches the baseline.
+        do {
+            try writeHiddenPreference(original.hidden)
+        } catch {
+            guard try readHiddenPreference().hidden == original.hidden else { throw error }
         }
-
-        guard (try? writeHiddenPreference(restorationValue.hidden)) != nil else { return }
+        baseline = nil
         try? FileManager.default.removeItem(at: IdentityHelperConstants.stateFile)
     }
 

@@ -17,12 +17,10 @@ struct LockScreenMusicPlayerView: View {
     let onExpandArtwork: () -> Void
     let onCollapseArtwork: () -> Void
 
+    @State private var progressID = UUID()
     @State private var skipIndicator: String?
     @State private var skipIndicatorTask: Task<Void, Never>?
     @State private var artworkTransitionDirection: LockScreenArtworkTransitionDirection = .forward
-
-    private let playerWidth: CGFloat = 339 * 1.10
-    private let playerHeight: CGFloat = 154 * 1.10
 
     private var progress: CGFloat {
         guard musicManager.durationMs > 0 else { return 0 }
@@ -39,20 +37,12 @@ struct LockScreenMusicPlayerView: View {
 
     private var lockScreenTrack: LockScreenTrack {
         LockScreenTrack(
-            id: stableTrackID,
+            id: musicManager.currentTrackIdentity,
+            artworkID: musicManager.wallpaperArtworkIdentity,
             title: displayTitle,
             artist: musicManager.playbackFeedback ?? (displayArtist.isEmpty ? "Music" : displayArtist),
             artwork: musicManager.wallpaperArtworkImage ?? musicManager.artworkImage
         )
-    }
-
-    private var stableTrackID: UUID {
-        UUID(uuidString: "00000000-0000-0000-0000-\(stableTrackIDFragment)") ?? UUID()
-    }
-
-    private var stableTrackIDFragment: String {
-        let hash = abs(artworkTransitionKey.hashValue)
-        return String(format: "%012llx", UInt64(hash) & 0xFFFFFFFFFFFF)
     }
 
     private var audioActivityLevels: [CGFloat] {
@@ -73,10 +63,6 @@ struct LockScreenMusicPlayerView: View {
 
     private var displayArtist: String {
         musicManager.artistName.isEmpty ? musicManager.sourceName : musicManager.artistName
-    }
-
-    private var artworkTransitionKey: String {
-        "\(musicManager.trackTitle)|\(musicManager.artistName)|\(musicManager.albumTitle)"
     }
 
     var body: some View {
@@ -109,8 +95,12 @@ struct LockScreenMusicPlayerView: View {
             onPreviewSeek: { musicManager.previewSeek(toProgress: $0) },
             onSeek: { musicManager.seek(toProgress: $0) }
         )
-        .frame(width: playerWidth, height: playerHeight)
+        .frame(width: LockScreenPlayerLayout.playerSize.width, height: LockScreenPlayerLayout.playerSize.height)
+        .onChange(of: isVisible, initial: true) { _, visible in
+            musicManager.observeProgress(progressID, visible: visible)
+        }
         .onDisappear {
+            musicManager.observeProgress(progressID, visible: false)
             skipIndicatorTask?.cancel()
             skipIndicatorTask = nil
             skipIndicator = nil

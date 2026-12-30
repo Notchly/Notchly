@@ -4,8 +4,31 @@ import Foundation
 struct Regression {
     @MainActor
     static func main() async throws {
+        testBatterySnapshots()
+        testNetworkTransitions()
+        testSettingsBounds()
+        testFocusAgenda()
+        try await SpotifyToolsTests.run()
+        testPlaybackQueue()
+        testDisplayPlacement()
+        testCodexIndicatorPosition()
+        testCodexIndicatorInteraction()
+        testIslandTabs()
+        try await testTimerModePicker()
+        testIslandCollapse()
+        try await testFileShelf()
+        try await testClipboardHistory()
+        try await testClipboardPopup()
+        try await testIslandKeyControls()
+        testMusicArtwork()
+        testArtworkOnSkip()
+        try await testSpotifyArtwork()
+        try await testAgentEventLog()
+        testGrokBotNotifications()
         testArtworkBackdropCoverage()
+        try testTemporaryWallpaper()
         try testWallpaperSnapshots()
+        try testAerialWallpaperRestoration()
         testLockScreenTransitions()
         let music = "com.apple.Music"
         let safari = "com.apple.Safari"
@@ -45,6 +68,10 @@ struct Regression {
         let script = temp.appendingPathComponent("hook")
         try hooks.hookScript.write(to: script, atomically: true, encoding: .utf8)
         let file = temp.appendingPathComponent("Library/Application Support/Notchly/agent-events.jsonl")
+        let defaults = UserDefaults.standard
+        let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
+        defaults.setVolatileDomain(["showManualCodexApprovals": true], forName: UserDefaults.argumentDomain)
         let manager = AgentEventManager(settingsManager: SettingsManager())
         var offset = 0
 
@@ -75,6 +102,8 @@ struct Regression {
         precondition(manager.currentEvent == nil)
         try send("approval", "a", "1")
         try send("progress", "b", "2")
+        precondition(manager.currentEvent == nil)
+        try await Task.sleep(for: .milliseconds(900))
         precondition(manager.currentEvent?.kind == .accessRequest)
         try send("progress", "a", "1")
         precondition(manager.currentEvent == nil && manager.codexSessions.count == 2)

@@ -498,7 +498,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Notchly;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSMultipleInstancesProhibited = YES;
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Notchly uses Automation to control playback and shuffle in Music and Spotify.";
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Notchly uses Automation to control playback and shuffle in Music and Spotify and read Spotify cover URLs.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -528,10 +528,6 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				SYSTEM_FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(SYSTEM_LIBRARY_DIR)/PrivateFrameworks",
-				);
 			};
 			name = Debug;
 		};
@@ -574,7 +570,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Notchly;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSMultipleInstancesProhibited = YES;
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Notchly uses Automation to control playback and shuffle in Music and Spotify.";
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Notchly uses Automation to control playback and shuffle in Music and Spotify and read Spotify cover URLs.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -603,10 +599,6 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "Notchly/App/Notchly-Bridging-Header.h";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				SYSTEM_FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(SYSTEM_LIBRARY_DIR)/PrivateFrameworks",
-				);
 			};
 			name = Release;
 		};

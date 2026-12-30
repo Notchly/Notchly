@@ -22,16 +22,11 @@ final class CursorHookIntegrationManager: ObservableObject {
     }
 
     var configPreview: String {
-        """
-        {
-          "version": 1,
-          "hooks": {
-            "stop": [
-              { "command": "\(completedHookCommand)" }
-            ]
-          }
-        }
-        """
+        guard let config = try? updatedConfig([:]),
+              let data = try? JSONSerialization.data(
+                withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+              ) else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     func refreshStatus() {
@@ -69,19 +64,31 @@ final class CursorHookIntegrationManager: ObservableObject {
             withIntermediateDirectories: true
         )
 
-        var config = try loadCursorConfig()
-        config["version"] = config["version"] ?? 1
-
-        var hooks = config["hooks"] as? [String: Any] ?? [:]
-        hooks = removeManagedHookCommands(from: hooks)
-        hooks = appendHookCommand(to: hooks, eventName: "stop", command: completedHookCommand)
-        config["hooks"] = hooks
-
+        let config = try updatedConfig(loadCursorConfig())
         let data = try JSONSerialization.data(
             withJSONObject: config,
             options: [.prettyPrinted, .sortedKeys]
         )
         try data.write(to: cursorConfigURL, options: .atomic)
+    }
+
+    func updatedConfig(_ original: [String: Any]) throws -> [String: Any] {
+        guard var hooks = (original["hooks"] ?? [:]) as? [String: Any],
+              commands.allSatisfy({ (hooks[$0.eventName] ?? []) is [[String: Any]] }) else {
+            throw NSError(
+                domain: "CursorHookIntegrationManager",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Cursor hooks must be an object with arrays of handlers."]
+            )
+        }
+        var config = original
+        config["version"] = config["version"] ?? 1
+        hooks = removeManagedHookCommands(from: hooks)
+        for (eventName, command) in commands {
+            hooks = appendHookCommand(to: hooks, eventName: eventName, command: command)
+        }
+        config["hooks"] = hooks
+        return config
     }
 
     private func loadCursorConfig() throws -> [String: Any] {
@@ -107,21 +114,19 @@ final class CursorHookIntegrationManager: ObservableObject {
     }
 
     private func removeManagedHookCommands(from hooks: [String: Any]) -> [String: Any] {
-        var updatedHooks: [String: Any] = [:]
+        var updatedHooks = hooks
+        let managed = commands.map(\.command) + [approvalHookCommand, approvedHookCommand]
 
         for (eventName, value) in hooks {
-            guard let hookEntries = value as? [[String: Any]] else {
-                updatedHooks[eventName] = value
-                continue
-            }
+            guard let hookEntries = value as? [[String: Any]] else { continue }
 
             let filteredEntries = hookEntries.filter { entry in
                 guard let command = entry["command"] as? String else { return true }
-                return !command.contains(hookScriptURL.path)
+                return !managed.contains(command)
             }
 
-            if !filteredEntries.isEmpty {
-                updatedHooks[eventName] = filteredEntries
+            if filteredEntries.count != hookEntries.count {
+                updatedHooks[eventName] = filteredEntries.isEmpty ? nil : filteredEntries
             }
         }
 
@@ -147,12 +152,13 @@ final class CursorHookIntegrationManager: ObservableObject {
 
     private func isHookInstalled() -> Bool {
         guard fileManager.isExecutableFile(atPath: hookScriptURL.path),
+              (try? String(contentsOf: hookScriptURL, encoding: .utf8)) == hookScript,
               let config = try? loadCursorConfig(),
               let hooks = config["hooks"] as? [String: Any] else {
             return false
         }
 
-        return containsHookCommand(hooks, eventName: "stop", command: completedHookCommand)
+        return commands.allSatisfy { containsHookCommand(hooks, eventName: $0.eventName, command: $0.command) }
     }
 
     private func containsHookCommand(
@@ -164,8 +170,12 @@ final class CursorHookIntegrationManager: ObservableObject {
         return hookEntries.contains { ($0["command"] as? String) == command }
     }
 
-    private var completedHookCommand: String {
-        "\"\(hookScriptURL.path)\" completed"
+    private var commands: [(eventName: String, command: String)] {
+        [
+            ("beforeSubmitPrompt", "\"\(hookScriptURL.path)\" started"),
+            ("stop", "\"\(hookScriptURL.path)\" completed"),
+            ("sessionEnd", "\"\(hookScriptURL.path)\" clear")
+        ]
     }
 
     private var approvalHookCommand: String {
@@ -176,48 +186,7 @@ final class CursorHookIntegrationManager: ObservableObject {
         "\"\(hookScriptURL.path)\" approved"
     }
 
-    private var hookScript: String {
-        """
-#!/bin/sh
-set -eu
-
-event_type="${1:-completed}"
-events_dir="$HOME/Library/Application Support/Notchly"
-events_file="$events_dir/agent-events.jsonl"
-
-mkdir -p "$events_dir"
-
-case "$event_type" in
-  completed|stop)
-    type="completed"
-    title="Task completed"
-    message="Cursor finished"
-    ;;
-  failed)
-    type="failed"
-    title="Task failed"
-    message="Cursor failed"
-    ;;
-  approval|access_request|notification|permission_request|before_shell_command|before_shell_execution)
-    type="access_request"
-    title="Need approval"
-    message="Cursor is awaiting approval"
-    ;;
-  approved|clear|after_shell_command|after_shell_execution)
-    type="clear"
-    title=""
-    message=""
-    ;;
-  *)
-    type="completed"
-    title="Task completed"
-    message="Cursor finished"
-    ;;
-esac
-
-printf '{"source":"cursor","type":"%s","title":"%s","message":"%s","ttl":3}\\n' "$type" "$title" "$message" >> "$events_file"
-"""
-    }
+    private var hookScript: String { AgentSessionHook.cursor.script }
 
     private var cursorConfigDirectoryURL: URL {
         fileManager.homeDirectoryForCurrentUser

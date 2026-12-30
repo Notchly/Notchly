@@ -11,6 +11,7 @@ import AppKit
 extension ContentView {
     func handleAppear() {
         status = .closed
+        tool = .home
         showChargingPop = false
         isHovered = false
         hideFocusStatusPreview(animated: false)
@@ -24,19 +25,8 @@ extension ContentView {
         musicEndWidthTask?.cancel()
         musicEndWidthTask = nil
         musicEndKeepsFullWidth = false
-        lastMusicTrackSwipeTime = 0
-        agentDismissTask?.cancel()
-        agentDismissTask = nil
-        agentPresentationStartedAt = nil
-        agentPresentationTask?.cancel()
-        agentPresentationTask = nil
-        showsStandaloneAgentContent = false
-        isStandaloneAgentClosing = false
-        showsAgentMusicContent = false
-        agentMusicContentAppeared = false
-        hidesMusicContentDuringAgentReturn = false
-        isAgentMusicClosing = false
-        idleNotchSizeSuppressed = false
+        skipIndicator = nil
+        resetAgentPresentation()
         lockIslandTransitionTask?.cancel()
         lockIslandTransitionTask = nil
         lockIslandWidth = lockIslandDestinationWidth
@@ -45,14 +35,14 @@ extension ContentView {
 
         if presentsLockIsland {
             scheduleLockIslandExpansion()
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            hasFinishedInitialAppear = true
+        } else if let event = agentEventManager.currentEvent {
+            handleAgentEventChange(event)
         }
     }
 
     func handleDisappear() {
+        skipIndicatorTask?.cancel()
+        hasFinishedInitialAppear = false
         autoExpandMusicTask?.cancel()
         autoExpandMusicTask = nil
         focusStatusTask?.cancel()
@@ -64,12 +54,7 @@ extension ContentView {
         networkStatusTask?.cancel()
         networkStatusTask = nil
         networkWaitsForMusicCollapse = false
-        agentDismissTask?.cancel()
-        agentDismissTask = nil
-        agentPresentationTask?.cancel()
-        agentPresentationTask = nil
-        agentMusicHideTask?.cancel()
-        agentMusicHideTask = nil
+        resetAgentPresentation()
         musicStartWidthTask?.cancel()
         musicStartWidthTask = nil
         musicEndWidthTask?.cancel()
@@ -81,9 +66,13 @@ extension ContentView {
     func handleLockScreenStateChange(_ state: LockScreenOverlayState) {
         if state == .music {
             beginLockIslandDismissal()
+            if let event = agentEventManager.currentEvent {
+                handleAgentEventChange(event)
+            }
             return
         }
 
+        resetAgentPresentation()
         autoExpandMusicTask?.cancel()
         autoExpandMusicTask = nil
         focusStatusTask?.cancel()
@@ -201,8 +190,10 @@ extension ContentView {
             isHovered = hovering
         }
 
-        if !hovering, status == .opened || status == .musicPreview {
-            scheduleAutoClose(after: 0.15)
+        if hovering, status == .opened {
+            autoExpandMusicTask?.cancel()
+        } else if status.shouldAutoClose(pointerInside: hovering) {
+            scheduleAutoClose(after: isBrowsingTools ? 0.55 : 0.15)
         }
     }
 
@@ -223,6 +214,10 @@ extension ContentView {
 
         guard status == .closed else { return }
         guard !showChargingPop else { return }
+        if isStandaloneAgentClosing && hasPlayableMusic {
+            resetAgentPresentation()
+            return
+        }
         guard activeAgentEvent == nil else { return }
 
         musicStartUsesIdleWidth = true
@@ -276,83 +271,59 @@ extension ContentView {
     }
 
     func closeIfOpened() {
-        autoExpandMusicTask?.cancel()
         guard status == .opened || status == .musicPreview else { return }
-
-        withAnimation(animation) {
+        autoExpandMusicTask?.cancel()
+        autoExpandMusicTask = nil
+        withAnimation(closeAnimation) {
             status = .closed
+            showMusicVolumeControl = false
         }
+    }
+
+    func resetAgentPresentation() {
+        agentPresentationTask?.cancel()
+        agentPresentationTask = nil
+        agentDismissTask?.cancel()
+        agentDismissTask = nil
+        agentPresentation = nil
+        showsStandaloneAgentContent = false
+        isStandaloneAgentClosing = false
+        idleNotchSizeSuppressed = false
     }
 
     func handleAgentEventChange(_ event: AgentEvent?) {
-        if let event {
-            agentDismissTask?.cancel()
-            agentDismissTask = nil
-            agentPresentationTask?.cancel()
-            agentPresentationTask = nil
-            agentMusicHideTask?.cancel()
-            showsStandaloneAgentContent = false
-            isStandaloneAgentClosing = false
-            displayedAgentEvent = event
-            agentPresentationStartedAt = Date()
-            if canShowAgentOverMusic {
-                beginAgentMusicTransitionIfNeeded()
-            } else {
-                beginStandaloneAgentPresentation()
-            }
-        } else {
-            if displayedAgentEvent == nil && !isAgentMusicTransitionActive &&
-                (status == .agentPreview || status == .agentCollapse) {
-                withAnimation(animation) {
-                    status = .closed
-                }
-            }
-            dismissAgentPresentationAfterMinimumDelay()
-        }
-    }
-
-    func dismissAgentPresentationAfterMinimumDelay() {
-        let remainingDelay = remainingAgentPresentationDelay()
-
-        guard remainingDelay > 0 else {
-            performAgentPresentationDismissal()
-            return
-        }
-
-        agentDismissTask?.cancel()
-        agentDismissTask = Task {
-            try? await Task.sleep(for: .seconds(remainingDelay))
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard agentEventManager.currentEvent == nil else { return }
-                performAgentPresentationDismissal()
-            }
-        }
-    }
-
-    func remainingAgentPresentationDelay() -> TimeInterval {
-        guard let displayedAgentEvent, displayedAgentEvent.kind == .completed else { return 0 }
-        guard let agentPresentationStartedAt else { return 0 }
-
-        let minimumDuration = displayedAgentEvent.ttl
-        return max(0, minimumDuration - Date().timeIntervalSince(agentPresentationStartedAt))
-    }
-
-    func performAgentPresentationDismissal() {
+        guard lockScreenOverlayModel.state == .music else { return }
+        // Never replace controls under the pointer. The dashboard updates live,
+        // and any alert still pending is presented on leaving the tool.
+        guard !isBrowsingTools else { return }
         agentDismissTask?.cancel()
         agentDismissTask = nil
 
-        if isAgentMusicTransitionActive {
-            hideAgentMusicContent()
-        } else {
-            hideStandaloneAgentPresentationIfNeeded()
+        guard let event else {
+            guard let presentation = agentPresentation else { return }
+            let delay = presentation.remainingDuration()
+            if delay <= 0 {
+                dismissAgentPresentation()
+            } else {
+                agentDismissTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard !Task.isCancelled, agentPresentation?.event.id == presentation.event.id else { return }
+                    dismissAgentPresentation()
+                }
+            }
+            return
         }
-    }
 
-    func beginStandaloneAgentPresentation() {
+        agentPresentationTask?.cancel()
+        agentPresentationTask = nil
+        let presentation = AgentPresentation(
+            event: event, status: status, hasPlayer: hasPlayableMusic, replacing: agentPresentation
+        )
         dismissNetworkStatusBeforeCompetingEvent()
         autoExpandMusicTask?.cancel()
+        autoExpandMusicTask = nil
+        stagedMusicAutoOpenKey = ""
+        previewAutoCloseKey = ""
         focusStatusTask?.cancel()
         brightnessStatusTask?.cancel()
         volumeStatusTask?.cancel()
@@ -364,12 +335,41 @@ extension ContentView {
         musicEndKeepsFullWidth = false
         showChargingPop = false
         showMusicVolumeControl = false
-        isAgentMusicTransitionActive = false
-        showsAgentMusicContent = false
-        agentMusicContentAppeared = false
-        hidesMusicContentDuringAgentReturn = false
-        isAgentMusicClosing = false
 
+        if hasPlayableMusic || status == .agentPreview {
+            withAnimation(animation) {
+                agentPresentation = presentation
+                showsStandaloneAgentContent = true
+                isStandaloneAgentClosing = false
+                idleNotchSizeSuppressed = false
+                status = .agentPreview
+            }
+        } else {
+            agentPresentation = presentation
+            beginStandaloneAgentPresentation()
+        }
+    }
+
+    private func dismissAgentPresentation() {
+        guard agentEventManager.currentEvent == nil, let presentation = agentPresentation else { return }
+        agentPresentationTask?.cancel()
+        agentPresentationTask = nil
+        guard let destination = presentation.playerDestination(available: hasPlayableMusic) else {
+            hideStandaloneAgentPresentationIfNeeded()
+            return
+        }
+
+        // Retire the alert and expose the player in one transaction, including its click target.
+        withAnimation(animation) {
+            resetAgentPresentation()
+            status = destination
+        }
+        if destination == .opened && !isPointerInsideIsland {
+            scheduleAutoClose(after: 2)
+        }
+    }
+
+    private func beginStandaloneAgentPresentation() {
         let baseExpandDuration = 0.3
         let expandDuration = 0.42
         let contentDelay = 0.08
@@ -412,271 +412,32 @@ extension ContentView {
         }
     }
 
-    func hideStandaloneAgentPresentationIfNeeded() {
-        guard !isAgentMusicTransitionActive else { return }
-        guard status == .agentPreview || status == .agentCollapse || status == .closed else {
-            withAnimation(.smooth(duration: 0.3, extraBounce: 0)) {
-                idleNotchSizeSuppressed = false
-                showsStandaloneAgentContent = false
-                isStandaloneAgentClosing = false
-                displayedAgentEvent = nil
-                agentPresentationStartedAt = nil
-            }
-            return
-        }
-
-        let returnDuration = 0.5
-        let idleReturnDuration = 0.42
-
+    private func hideStandaloneAgentPresentationIfNeeded() {
         withAnimation(animation) {
             isStandaloneAgentClosing = true
+            showsStandaloneAgentContent = false
             idleNotchSizeSuppressed = true
             status = .closed
         }
 
         agentDismissTask?.cancel()
-        agentDismissTask = Task {
-            try? await Task.sleep(for: .seconds(returnDuration))
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard agentEventManager.currentEvent == nil else { return }
-                guard status == .closed else { return }
-
-                showsStandaloneAgentContent = false
-
-                withAnimation(animation) {
-                    idleNotchSizeSuppressed = false
-                }
-            }
-
-            try? await Task.sleep(for: .seconds(idleReturnDuration))
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard agentEventManager.currentEvent == nil else { return }
-                isStandaloneAgentClosing = false
-                displayedAgentEvent = nil
-                agentPresentationStartedAt = nil
-                agentDismissTask = nil
-            }
-        }
-    }
-
-    func beginAgentMusicTransitionIfNeeded() {
-        guard canShowAgentOverMusic else { return }
-
-        dismissNetworkStatusBeforeCompetingEvent()
-        autoExpandMusicTask?.cancel()
-        focusStatusTask?.cancel()
-        brightnessStatusTask?.cancel()
-        volumeStatusTask?.cancel()
-        showMusicVolumeControl = false
-
-        if !isAgentMusicTransitionActive {
-            agentMusicReturnStatus = status
-        }
-
-        isAgentMusicTransitionActive = true
-        isAgentMusicClosing = false
-        agentCollapseShowsMusic = false
-        showsAgentMusicContent = true
-        agentMusicContentAppeared = false
-
-        withAnimation(animation) {
-            status = .agentPreview
-        }
-
-        Task {
-            try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard isAgentMusicTransitionActive else { return }
-                guard !isAgentMusicClosing else { return }
-                guard agentEventManager.currentEvent != nil || displayedAgentEvent != nil else { return }
-
-                agentMusicContentAppeared = true
-            }
-        }
-    }
-
-    func hideAgentMusicContent() {
-        guard isAgentMusicTransitionActive else {
-            displayedAgentEvent = nil
-            agentPresentationStartedAt = nil
-            showsAgentMusicContent = false
-            agentMusicContentAppeared = false
-            hidesMusicContentDuringAgentReturn = false
-            isAgentMusicClosing = false
-            return
-        }
-
-        agentMusicHideTask?.cancel()
-
-        finishAgentMusicTransitionIfNeeded()
-    }
-
-    func finishAgentMusicTransitionIfNeeded() {
-        guard isAgentMusicTransitionActive else { return }
-
-        let targetStatus = resolvedAgentMusicReturnStatus()
-        let returnDuration = 0.5
-
-        hidesMusicContentDuringAgentReturn = false
-        showsAgentMusicContent = true
-        agentMusicContentAppeared = true
-        isAgentMusicClosing = true
-
-        guard settingsManager.showMusic,
-              musicManager.hasNowPlayingContent else {
+        agentDismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, agentEventManager.currentEvent == nil else { return }
             withAnimation(animation) {
-                status = .closed
+                idleNotchSizeSuppressed = false
             }
 
-            agentMusicHideTask?.cancel()
-            agentMusicHideTask = Task {
-                try? await Task.sleep(for: .seconds(returnDuration))
-                guard !Task.isCancelled else { return }
-
-                await MainActor.run {
-                    // Drop the notification layer before music content is allowed to render again.
-                    hidesMusicContentDuringAgentReturn = true
-                    showsAgentMusicContent = false
-                    agentMusicContentAppeared = false
-                    isAgentMusicClosing = false
-                    displayedAgentEvent = nil
-                    agentPresentationStartedAt = nil
-                }
-
-                try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled else { return }
-
-                await MainActor.run {
-                    isAgentMusicTransitionActive = false
-                    hidesMusicContentDuringAgentReturn = false
-                    agentMusicHideTask = nil
-                }
-            }
-            return
-        }
-
-        withAnimation(animation) {
-            status = targetStatus
-        }
-
-        if (targetStatus == .opened || targetStatus == .musicPreview) && !isPointerInsideIsland {
-            scheduleAutoClose(after: 2.0)
-        }
-
-        agentMusicHideTask?.cancel()
-        agentMusicHideTask = Task {
-            try? await Task.sleep(for: .seconds(returnDuration))
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard agentEventManager.currentEvent == nil else { return }
-
-                // Drop the notification layer before music content is allowed to render again.
-                hidesMusicContentDuringAgentReturn = true
-                showsAgentMusicContent = false
-                agentMusicContentAppeared = false
-                isAgentMusicClosing = false
-                displayedAgentEvent = nil
-                agentPresentationStartedAt = nil
-            }
-
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard agentEventManager.currentEvent == nil else { return }
-
-                isAgentMusicTransitionActive = false
-                hidesMusicContentDuringAgentReturn = false
-                agentMusicHideTask = nil
-            }
-        }
-    }
-
-    func resolvedAgentMusicReturnStatus() -> IslandStatus {
-        guard displayedAgentEvent?.kind != .completed else { return .closed }
-
-        switch agentMusicReturnStatus {
-        case .opened:
-            return .opened
-        default:
-            return .closed
+            try? await Task.sleep(for: .milliseconds(420))
+            guard !Task.isCancelled, agentEventManager.currentEvent == nil else { return }
+            resetAgentPresentation()
+            playPendingNetworkEventIfReady()
         }
     }
 
     func openAgentSourceApp(_ event: AgentEvent?) {
-        guard let source = event?.source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return }
-
-        let workspace = NSWorkspace.shared
-
-        for bundleIdentifier in agentBundleIdentifiers(for: source) {
-            if let runningApp = workspace.runningApplications.first(where: {
-                $0.bundleIdentifier?.lowercased() == bundleIdentifier
-            }) {
-                runningApp.activate(options: [.activateAllWindows])
-                return
-            }
-
-            if let applicationURL = workspace.urlForApplication(withBundleIdentifier: bundleIdentifier) {
-                workspace.openApplication(at: applicationURL, configuration: NSWorkspace.OpenConfiguration())
-                return
-            }
-        }
-
-        if let runningApp = workspace.runningApplications.first(where: { app in
-            let bundleIdentifier = app.bundleIdentifier?.lowercased() ?? ""
-            let localizedName = app.localizedName?.lowercased() ?? ""
-
-            return agentSourceMatchesRunningApplication(
-                source: source,
-                bundleIdentifier: bundleIdentifier,
-                localizedName: localizedName
-            )
-        }) {
-            runningApp.activate(options: [.activateAllWindows])
-            return
-        }
-
-        return
-    }
-
-    private func agentBundleIdentifiers(for source: String) -> [String] {
-        switch source {
-        case "codex":
-            return ["com.openai.codex"]
-        case "cursor":
-            return [
-                "com.todesktop.230313mzl4w4u92",
-                "com.cursor.Cursor"
-            ]
-        default:
-            return []
-        }
-    }
-
-    private func agentSourceMatchesRunningApplication(
-        source: String,
-        bundleIdentifier: String,
-        localizedName: String
-    ) -> Bool {
-        switch source {
-        case "codex":
-            return bundleIdentifier.contains("codex") ||
-            localizedName == "codex" ||
-            localizedName.contains("codex")
-        case "cursor":
-            return bundleIdentifier.contains("cursor") ||
-            localizedName == "cursor" ||
-            localizedName.contains("cursor")
-        default:
-            return false
-        }
+        guard let event else { return }
+        AgentNavigation.open(source: event.source, sessionID: event.sessionID)
     }
 
     func agentPresentationContentKey(for event: AgentEvent?) -> String {
@@ -693,18 +454,10 @@ extension ContentView {
     func scheduleAutoClose(after seconds: Double = 2.0) {
         autoExpandMusicTask?.cancel()
 
-        autoExpandMusicTask = Task {
+        autoExpandMusicTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard status == .opened || status == .musicPreview else { return }
-                guard !isPointerInsideIsland else { return }
-
-                withAnimation(animation) {
-                    status = .closed
-                }
-            }
+            guard !Task.isCancelled, status.shouldAutoClose(pointerInside: isPointerInsideIsland) else { return }
+            closeIfOpened()
         }
     }
 
@@ -727,7 +480,10 @@ extension ContentView {
             skipIndicator = systemName
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+        skipIndicatorTask?.cancel()
+        skipIndicatorTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.18)) {
                 skipIndicator = nil
             }
@@ -735,6 +491,7 @@ extension ContentView {
     }
 
     func handleFocusEvent(isActive: Bool) {
+        guard !isBrowsingTools else { return }
         guard !isAgentAlertBlockingOtherEvents else {
             pendingFocusEventTimestamp = nil
             return
@@ -907,6 +664,7 @@ extension ContentView {
     }
 
     func handleBrightnessEvent() {
+        guard !isBrowsingTools else { return }
         guard !isAgentAlertBlockingOtherEvents else {
             pendingBrightnessEventTimestamp = nil
             return
@@ -1110,6 +868,7 @@ extension ContentView {
     }
 
     func handleVolumeEvent() {
+        guard !isBrowsingTools else { return }
         guard !isAgentAlertBlockingOtherEvents else {
             pendingVolumeEventTimestamp = nil
             return

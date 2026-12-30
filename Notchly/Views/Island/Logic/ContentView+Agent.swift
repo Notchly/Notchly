@@ -44,7 +44,7 @@ extension ContentView {
                 isHovered: isHovered
             ) {
                 ZStack(alignment: .top) {
-                    if showsStandaloneAgentContent && (status == .agentPreview || isStandaloneAgentClosing) {
+                    if showsStandaloneAgentContent && status == .agentPreview {
                         AgentActivityView(
                             event: event,
                             size: layout.agentPreviewSize
@@ -54,7 +54,7 @@ extension ContentView {
                         .transition(
                             .asymmetric(
                                 insertion: .agentContentSlide(y: -14),
-                                removal: .identity
+                                removal: .opacity.animation(.easeOut(duration: 0.15))
                             )
                         )
                     }
@@ -62,8 +62,12 @@ extension ContentView {
                 .frame(width: layout.agentPreviewSize.width + layout.cornerRadius * 2, height: layout.agentPreviewSize.height)
             }
             .overlay {
-                IslandClickCatcher {
-                    openAgentSourceApp(event)
+                if !isStandaloneAgentClosing {
+                    IslandClickCatcher {
+                        guard status == .agentPreview, activeAgentEvent?.id == event?.id else { return }
+                        openAgentSourceApp(event)
+                    }
+                    .transition(.identity)
                 }
             }
             .animation(animation, value: containerSize.width)

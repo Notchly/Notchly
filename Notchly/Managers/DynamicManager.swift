@@ -35,32 +35,23 @@ final class DynamicManager: ObservableObject {
     }
 
     private func bind() {
-        batteryManager.$batteryLevel
-            .combineLatest(batteryManager.$isCharging)
-            .map { _ in () }
-            .sink { [weak self] in self?.updateCurrentModule() }
-            .store(in: &cancellables)
-        
-        musicManager.$isPlaying
-            .combineLatest(
-                musicManager.$trackTitle,
-                musicManager.$currentSource,
-                musicManager.$isResolvingNowPlaying
-            )
-            .map { _ in () }
+        musicManager.nowPlayingAvailability
+            .combineLatest(musicManager.$isResolvingNowPlaying)
             .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
-            .sink { [weak self] in self?.updateCurrentModule() }
+            .sink { [weak self] _ in self?.updateCurrentModule() }
             .store(in: &cancellables)
 
-        settingsManager.$showBattery
-            .combineLatest(settingsManager.$showMusic)
-            .map { _ in () }
-            .sink { [weak self] in self?.updateCurrentModule() }
-            .store(in: &cancellables)
-
-        agentEventManager.$currentEvent
-            .map { _ in () }
-            .sink { [weak self] in self?.updateCurrentModule() }
+        // @Published sends before the stored property changes. Read the managers
+        // on the next main queue turn so an alert or setting takes effect immediately.
+        batteryManager.$battery.map { $0 != nil }.removeDuplicates()
+            .combineLatest(
+                settingsManager.$showBattery,
+                settingsManager.$showMusic,
+                agentEventManager.$currentEvent.map { $0 != nil }.removeDuplicates()
+            )
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateCurrentModule() }
             .store(in: &cancellables)
     }
 
@@ -73,7 +64,7 @@ final class DynamicManager: ObservableObject {
             newModule = .music
         } else if settingsManager.showMusic && musicManager.isResolvingNowPlaying {
             newModule = .none
-        } else if settingsManager.showBattery {
+        } else if settingsManager.showBattery && batteryManager.isBatteryAvailable {
             newModule = .battery
         } else {
             newModule = .none

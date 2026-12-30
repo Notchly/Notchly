@@ -8,69 +8,68 @@
 import SwiftUI
 
 extension ContentView {
-    @ViewBuilder
-    var musicContainer: some View {
-        let isWaveformActive = animationsEnabled && musicManager.isPlaying
-        let clippedWidth = max(0, layout.islandSize.width + layout.cornerRadius * 2)
-        let agentEvent = displayedAgentEvent ?? agentEventManager.currentEvent
-        let hasPendingAgentEvent =
-            agentEvent != nil &&
-            (showsAgentOverMusic || isAgentMusicTransitionActive)
-        let showsAgentActivity =
-            hasPendingAgentEvent &&
-            isAgentMusicTransitionActive &&
-            (status == .agentPreview || isAgentMusicClosing)
+    var brightnessIndicator: some View {
+        SystemLevelView(
+            source: .brightness,
+            level: brightnessManager.brightnessLevel,
+            lineWidth: CGFloat(settingsManager.brightnessLineWidth),
+            showsLine: settingsManager.showBrightnessLine,
+            showsPercent: settingsManager.showBrightnessPercent,
+            size: layout.brightnessPreviewSize
+        )
+    }
 
-        Group {
-            if hasPendingAgentEvent {
-                AgentIslandFrame(
-                    size: layout.islandSize,
-                    cornerRadius: layout.cornerRadius,
-                    spacing: layout.spacing,
-                    isHovered: isHovered
-                ) {
-                    ZStack(alignment: .top) {
-                        if showsAgentActivity && showsAgentMusicContent {
-                            AgentActivityView(
-                                event: agentEvent,
-                                size: layout.musicPreviewSize
-                            )
-                            .id(agentPresentationContentKey(for: agentEvent))
-                            .offset(y: isAgentMusicClosing || agentMusicContentAppeared ? 10 : 4)
-                            .animation(
-                                isAgentMusicClosing ? nil : .smooth(duration: 0.24, extraBounce: 0),
-                                value: agentMusicContentAppeared
-                            )
-                        }
-                    }
-                    .frame(width: layout.musicPreviewSize.width + layout.cornerRadius * 2, height: layout.musicPreviewSize.height)
-                }
-            } else {
-                IslandContainerView(
-                    size: layout.islandSize,
-                    cornerRadius: layout.cornerRadius,
-                    spacing: layout.spacing,
-                    shadowOpacity: status == .opened || status == .popping ? 0.2 : 0
-                ) {
-            if !hidesMusicContentDuringAgentReturn && !hasPendingAgentEvent && (status == .closed ||
+    var volumeIndicator: some View {
+        SystemLevelView(
+            source: .volume,
+            level: musicManager.isOutputMuted ? 0 : musicManager.outputVolume,
+            lineWidth: CGFloat(settingsManager.soundLineWidth),
+            showsLine: settingsManager.showSoundLine,
+            showsPercent: settingsManager.showSoundPercent,
+            size: layout.volumePreviewSize
+        )
+    }
+
+    @ViewBuilder
+    var musicContent: some View {
+        let isWaveformActive = animationsEnabled && musicManager.isPlaying
+        let agentEvent = status == .agentPreview ? activeAgentEvent : nil
+
+        ZStack(alignment: .top) {
+            if let agentEvent {
+                AgentActivityView(event: agentEvent, size: layout.agentPreviewSize)
+                    .id(agentEvent.id)
+                    .offset(y: 10)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: -6))
+                            .animation(.smooth(duration: 0.22)),
+                        removal: .opacity.combined(with: .offset(y: -6))
+                            .animation(.easeOut(duration: 0.15))
+                    ))
+                    .zIndex(5)
+            }
+
+            if status == .closed ||
                 status == .popping ||
                 (status == .focusCollapse && focusCollapseShowsMusic && !hidesFocusStatusContentDuringReturn) ||
                 (status == .brightnessCollapse && brightnessCollapseShowsMusic && !hidesBrightnessStatusContentDuringReturn) ||
-                (status == .volumeCollapse && volumeCollapseShowsMusic && !hidesVolumeStatusContentDuringReturn)) {
+                (status == .volumeCollapse && volumeCollapseShowsMusic && !hidesVolumeStatusContentDuringReturn) {
                 CompactMusicView(
                     artwork: musicManager.artworkImage,
+                    trackLabel: currentScreen?.safeAreaInsets.top == 0 && status == .closed &&
+                        settingsManager.showTrackOnUnobstructedDisplays ? combinedPreviewText : nil,
                     waveformColor: musicManager.waveformColor,
                     isPlaying: isWaveformActive,
-                    size: layout.closedSize,
+                    size: status == .closed ? compactContentSize : layout.closedSize,
                     hoverOffsetY: hoverOffsetY,
                     skipIndicator: skipIndicator
                 )
                 .allowsHitTesting(false)
-                .transition(.opacity)
+                .transition(compactTransition)
                 .zIndex(1)
             }
 
-            if !hidesMusicContentDuringAgentReturn && !hasPendingAgentEvent && status == .musicPreview {
+            if status == .musicPreview {
                 PreviewMusicView(
                     artwork: musicManager.artworkImage,
                     combinedPreviewText: combinedPreviewText,
@@ -80,9 +79,6 @@ extension ContentView {
                     skipIndicator: skipIndicator
                 )
                 .offset(y: 10)
-                .opacity(showsAgentActivity && showsAgentMusicContent ? 0 : 1)
-                .scaleEffect(showsAgentActivity && showsAgentMusicContent ? 0.985 : 1)
-                .animation(.smooth(duration: 0.3, extraBounce: 0), value: showsAgentMusicContent)
                 .transition(.opacity.combined(with: .offset(y: 6)))
                 .zIndex(2)
             }
@@ -98,26 +94,13 @@ extension ContentView {
             }
 
             if status == .brightnessPreview || (status == .brightnessCollapse && !brightnessCollapseShowsMusic && !hidesBrightnessStatusContentDuringReturn) {
-                BrightnessStatusView(
-                    brightness: brightnessManager.brightnessLevel,
-                    lineWidth: CGFloat(settingsManager.brightnessLineWidth),
-                    showsLine: settingsManager.showBrightnessLine,
-                    showsPercent: settingsManager.showBrightnessPercent,
-                    size: layout.brightnessPreviewSize
-                )
+                brightnessIndicator
                 .transition(.identity)
                 .zIndex(4)
             }
 
             if status == .volumePreview || (status == .volumeCollapse && !volumeCollapseShowsMusic && !hidesVolumeStatusContentDuringReturn) {
-                VolumeStatusView(
-                    volume: musicManager.outputVolume,
-                    isMuted: musicManager.isOutputMuted,
-                    lineWidth: CGFloat(settingsManager.soundLineWidth),
-                    showsLine: settingsManager.showSoundLine,
-                    showsPercent: settingsManager.showSoundPercent,
-                    size: layout.volumePreviewSize
-                )
+                volumeIndicator
                 .transition(.identity)
                 .zIndex(4)
             }
@@ -134,116 +117,32 @@ extension ContentView {
                 .transition(.opacity.combined(with: .offset(y: 6)))
                 .zIndex(4)
             }
-
-            if !hidesMusicContentDuringAgentReturn && status == .opened {
-                ExpandedMusicView(
-                    artwork: musicManager.artworkImage,
-                    artworkTransitionKey: artworkTransitionKey,
-                    title: musicManager.trackTitle,
-                    artist: musicManager.playbackFeedback ?? musicManager.artistName,
-                    sourceName: musicManager.sourceName,
-                    isPlaying: musicManager.isPlaying,
-                    isShuffleEnabled: musicManager.isShuffleEnabled,
-                    isShuffleControlAvailable: musicManager.isShuffleControlAvailable,
-                    isLivestream: isLivestream,
-                    waveformColor: musicManager.waveformColor,
-                    playbackPositionText: formatPlaybackTime(musicManager.playbackPosition / 1000),
-                    durationText: formatPlaybackTime(musicManager.durationMs / 1000),
-                    progress: musicProgress,
-                    outputVolume: musicManager.outputVolume,
-                    isOutputMuted: musicManager.isOutputMuted,
-                    isVolumeControlExpanded: showMusicVolumeControl,
-                    size: layout.musicOpenedSize,
-                    playPauseBounce: playPauseBounce,
-                    onPreviewSeek: { progress in
-                        musicManager.previewSeek(toProgress: progress)
-                    },
-                    onSeek: { progress in
-                        musicManager.seek(toProgress: progress)
-                    },
-                    onVolumeChange: { volume in
-                        musicManager.setOutputVolume(volume)
-                    },
-                    onToggleMute: {
-                        musicManager.toggleOutputMute()
-                    },
-                    onToggleVolumeControl: {
-                        withAnimation(animation) {
-                            showMusicVolumeControl.toggle()
-                        }
-                    },
-                    onToggleShuffle: {
-                        musicManager.toggleShuffle(
-                            allowSpotifyAppleScript: settingsManager.enableSpotifyAppleScriptControl,
-                            allowAppleMusicAppleScript: settingsManager.enableAppleMusicAppleScriptControl
-                        )
-                    },
-                    onPrevious: {
-                        musicManager.previousTrack()
-                        scheduleMusicAutoCloseAfterInteraction()
-                    },
-                    onTogglePlay: {
-                        animatePlayPauseButton()
-                        musicManager.togglePlay()
-                    },
-                    onNext: {
-                        musicManager.nextTrack()
-                        scheduleMusicAutoCloseAfterInteraction()
-                    },
-                    onOpenSourceApp: {
-                        musicManager.openCurrentPlayerApp()
-                    }
-                )
-                .offset(y: 20)
-                .transition(
-                    .scale(scale: 0.9)
-                        .combined(with: .opacity)
-                        .combined(with: .offset(y: -20))
-                )
-                .zIndex(3)
-            }
-                }
-            }
         }
-        .animation(
-            animation,
-            value: layout.islandSize.width
-        )
-        .animation(
-            animation,
-            value: layout.islandSize.height
-        )
-        .animation(
-            animation,
-            value: layout.cornerRadius
-        )
-        .frame(width: clippedWidth, height: layout.islandSize.height)
-        .clipped()
-        .contentShape(RoundedRectangle(cornerRadius: layout.cornerRadius))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .contentShape(Rectangle())
         .overlay(
             ZStack {
-                if !hasPendingAgentEvent && (status == .closed || status == .musicPreview) {
+                if let agentEvent {
                     IslandClickCatcher {
-                        guard settingsManager.showMusic else { return }
+                        guard status == .agentPreview, activeAgentEvent?.id == agentEvent.id else { return }
+                        openAgentSourceApp(agentEvent)
+                    }
+                    .transition(.identity)
+                } else if status == .closed || status == .musicPreview {
+                    IslandClickCatcher {
+                        guard hasPlayableMusic, !isAgentAlertBlockingOtherEvents else { return }
 
                         autoExpandMusicTask?.cancel()
-
                         withAnimation(animation) {
                             status = .opened
                         }
-
                         scheduleAutoClose(after: 2.0)
                     }
+                    .transition(.identity)
                 }
 
-                if hasPendingAgentEvent {
-                    IslandClickCatcher {
-                        openAgentSourceApp(agentEvent)
-                    }
-                }
-
-                if status != .opened && !hasPendingAgentEvent {
-                    ScrollSwipeCatcher { deltaX, deltaY in
+                if status == .closed || status == .musicPreview {
+                    ScrollSwipeCatcher(singleSwipe: true) { deltaX, deltaY in
                         handleMusicScroll(deltaX: deltaX, deltaY: deltaY)
                     }
                 }
@@ -251,90 +150,91 @@ extension ContentView {
         )
     }
 
-    func handleMusicScroll(deltaX: CGFloat, deltaY: CGFloat) {
-        guard settingsManager.showMusic else { return }
-        guard status != .focusPreview else { return }
-        guard status != .focusCollapse else { return }
-        guard status != .brightnessPreview else { return }
-        guard status != .brightnessCollapse else { return }
-        guard status != .volumePreview else { return }
-        guard status != .volumeCollapse else { return }
-        guard status != .networkPreview else { return }
-        guard status != .networkClosed else { return }
-        guard status != .networkIdle else { return }
-
-        let horizontalTriggerThreshold: CGFloat = 14
-        let verticalTriggerThreshold: CGFloat = 8
-        let resetThreshold: CGFloat = 2
-        let trackSwipeCooldown: TimeInterval = 0.75
-
-        if abs(deltaX) <= resetThreshold && abs(deltaY) <= resetThreshold {
-            musicScrollGestureState = 0
-            return
-        }
-
-        if abs(deltaX) > abs(deltaY) {
-            if deltaX < -horizontalTriggerThreshold, musicScrollGestureState == 0 {
-                let now = Date.timeIntervalSinceReferenceDate
-                guard now - lastMusicTrackSwipeTime >= trackSwipeCooldown else { return }
-
-                musicScrollGestureState = 1
-                lastMusicTrackSwipeTime = now
-                autoExpandMusicTask?.cancel()
-                performHapticFeedback()
-                showSkipIndicator("forward.fill")
-
-                musicManager.nextTrack()
-                scheduleMusicAutoCloseAfterInteraction()
-                return
-            }
-
-            if deltaX > horizontalTriggerThreshold, musicScrollGestureState == 0 {
-                let now = Date.timeIntervalSinceReferenceDate
-                guard now - lastMusicTrackSwipeTime >= trackSwipeCooldown else { return }
-
-                musicScrollGestureState = -1
-                lastMusicTrackSwipeTime = now
-                autoExpandMusicTask?.cancel()
-                performHapticFeedback()
-                showSkipIndicator("backward.fill")
-
+    var expandedMusicContent: some View {
+        ExpandedMusicView(
+            musicManager: musicManager,
+            artwork: musicManager.artworkImage,
+            artworkTransitionKey: artworkTransitionKey,
+            title: musicManager.trackTitle,
+            artist: musicManager.playbackFeedback ?? musicManager.artistName,
+            sourceName: musicManager.sourceName,
+            isPlaying: musicManager.isPlaying,
+            isShuffleEnabled: musicManager.isShuffleEnabled,
+            isShuffleControlAvailable: musicManager.isShuffleControlAvailable,
+            isLivestream: isLivestream,
+            waveformColor: musicManager.waveformColor,
+            playbackPositionText: formatPlaybackTime(musicManager.playbackPosition / 1000),
+            durationText: formatPlaybackTime(musicManager.durationMs / 1000),
+            progress: musicProgress,
+            outputVolume: musicManager.outputVolume,
+            isOutputMuted: musicManager.isOutputMuted,
+            isVolumeControlExpanded: showMusicVolumeControl,
+            size: layout.musicOpenedSize,
+            playPauseBounce: playPauseBounce,
+            onPreviewSeek: { progress in
+                musicManager.previewSeek(toProgress: progress)
+            },
+            onSeek: { progress in
+                musicManager.seek(toProgress: progress)
+            },
+            onVolumeChange: { volume in
+                musicManager.setOutputVolume(volume)
+            },
+            onToggleMute: {
+                musicManager.toggleOutputMute()
+            },
+            onToggleVolumeControl: {
+                withAnimation(animation) {
+                    showMusicVolumeControl.toggle()
+                }
+            },
+            onToggleShuffle: {
+                musicManager.toggleShuffle(
+                    allowSpotifyAppleScript: settingsManager.enableSpotifyAppleScriptControl,
+                    allowAppleMusicAppleScript: settingsManager.enableAppleMusicAppleScriptControl
+                )
+            },
+            onPrevious: {
                 musicManager.previousTrack()
                 scheduleMusicAutoCloseAfterInteraction()
-                return
+            },
+            onTogglePlay: {
+                animatePlayPauseButton()
+                musicManager.togglePlay()
+            },
+            onNext: {
+                musicManager.nextTrack()
+                scheduleMusicAutoCloseAfterInteraction()
+            },
+            onOpenSourceApp: {
+                musicManager.openCurrentPlayerApp()
             }
+        )
+        .offset(y: 20)
+    }
 
-            return
-        }
-
-        if abs(deltaY) > abs(deltaX) {
-            if deltaY > verticalTriggerThreshold, status != .opened, musicScrollGestureState == 0 {
-                musicScrollGestureState = 2
-                autoExpandMusicTask?.cancel()
-                performHapticFeedback()
-
-                withAnimation(animation) {
-                    status = .opened
-                }
-
-                scheduleAutoClose(after: 2.0)
-                return
+    func handleMusicScroll(deltaX: CGFloat, deltaY: CGFloat) {
+        guard hasPlayableMusic, !isAgentAlertBlockingOtherEvents,
+              status == .closed || status == .musicPreview else { return }
+        autoExpandMusicTask?.cancel()
+        performHapticFeedback()
+        if abs(deltaX) > abs(deltaY) {
+            let forward = deltaX < 0
+            showSkipIndicator(forward ? "forward.fill" : "backward.fill")
+            if forward {
+                musicManager.nextTrack()
+            } else {
+                musicManager.previousTrack()
             }
-
-            if deltaY < -verticalTriggerThreshold, status == .opened, musicScrollGestureState == 0 {
-                musicScrollGestureState = -2
-                autoExpandMusicTask?.cancel()
-                performHapticFeedback()
-
-                withAnimation(animation) {
-                    status = .closed
-                }
-                return
-            }
+            scheduleMusicAutoCloseAfterInteraction()
+        } else {
+            withAnimation(animation) { status = .opened }
+            scheduleAutoClose(after: 2)
         }
     }
 
     func handleMusicAutoExpand(isPlaying: Bool) {
+        guard !isBrowsingTools else { return }
         guard lockScreenOverlayModel.state == .music else { return }
         guard !isAgentAlertBlockingOtherEvents else { return }
         guard dynamicManager.currentModule == .music || musicManager.hasNowPlayingContent else { return }
@@ -408,12 +308,10 @@ extension ContentView {
             await MainActor.run {
                 guard !isAgentAlertBlockingOtherEvents else { return }
                 guard dynamicManager.currentModule == .music || musicManager.hasNowPlayingContent else { return }
-                guard status == .musicPreview else { return }
+                guard status == .musicPreview, !isPointerInsideIsland else { return }
                 guard previewAutoCloseKey == scheduledKey else { return }
 
-                withAnimation(animation) {
-                    status = .closed
-                }
+                closeIfOpened()
             }
         }
     }
@@ -459,177 +357,81 @@ private struct FocusMusicStatusView: View {
     let hidesLabel: Bool
     let size: CGSize
 
-    private var accentColor: Color {
-        isActive ? Color(red: 0.62, green: 0.76, blue: 1.0) : .white.opacity(0.76)
-    }
-
-    private var statusText: String {
-        isActive ? "On" : "Off"
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack {
             Image(systemName: "moon.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(accentColor)
-                .symbolEffect(.bounce, value: isActive)
-            .frame(width: 24, height: 24)
-
+                .font(.title3)
+                .foregroundStyle(isActive ? Color.indigo : .secondary)
+                .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && isActive)
+                .frame(width: 24, height: 24)
             Spacer()
-
             if !hidesLabel {
-                Text(statusText)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1)
+                Text(isActive ? "On" : "Off").font(.headline)
             }
         }
         .padding(.horizontal, 12)
         .frame(width: size.width, height: size.height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Focus")
+        .accessibilityValue(isActive ? "On" : "Off")
     }
 }
 
-private struct BrightnessStatusView: View {
-    let brightness: Double
+private struct SystemLevelView: View {
+    enum Source { case brightness, volume }
+
+    let source: Source
+    let level: Double
     let lineWidth: CGFloat
     let showsLine: Bool
     let showsPercent: Bool
     let size: CGSize
 
-    private var clampedBrightness: Double {
-        min(max(brightness, 0), 1)
-    }
+    private var value: Double { level.isFinite ? min(max(level, 0), 1) : 0 }
+    private var percentage: Int { Int((value * 100).rounded()) }
 
-    private var percentage: Int {
-        Int((clampedBrightness * 100).rounded())
+    private var symbol: String {
+        switch source {
+        case .brightness:
+            switch percentage {
+            case 0...25: "sun.min.fill"
+            case 26...75: "sun.max"
+            default: "sun.max.fill"
+            }
+        case .volume:
+            switch percentage {
+            case 0: "speaker.slash.fill"
+            case 1...33: "speaker.wave.1.fill"
+            case 34...66: "speaker.wave.2.fill"
+            default: "speaker.wave.3.fill"
+            }
+        }
     }
-
-    private let contentVerticalOffset: CGFloat = 1.5
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: brightnessSymbolName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.9))
+        HStack {
+            Image(systemName: symbol)
+                .font(.title3.weight(.medium))
                 .frame(width: 24, height: 24)
-
             Spacer(minLength: 0)
-
-            HStack(spacing: 4) {
-                if showsLine {
-                    GeometryReader { geo in
-                        let width = max(geo.size.width, 1)
-                        let fillWidth = width * clampedBrightness
-
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.16))
-                                .frame(height: 5)
-
-                            Capsule()
-                                .fill(Color.white.opacity(0.88))
-                                .frame(width: fillWidth, height: 5)
-                                .animation(.easeOut(duration: 0.12), value: clampedBrightness)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .frame(width: lineWidth, height: 20)
-                } else if showsPercent {
-                    Text("\(percentage)")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .monospacedDigit()
-                        .frame(width: 30, alignment: .trailing)
-                }
+            if showsLine {
+                ProgressView(value: value)
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+                    .tint(.primary)
+                    .frame(width: lineWidth)
+            } else if showsPercent {
+                Text("\(percentage)")
+                    .font(.headline.monospacedDigit())
+                    .contentTransition(.numericText())
             }
         }
         .padding(.horizontal, 12)
         .frame(width: size.width, height: size.height)
-        .offset(y: contentVerticalOffset)
-    }
-
-    private var brightnessSymbolName: String {
-        switch percentage {
-        case 0...25:
-            return "sun.min.fill"
-        case 26...75:
-            return "sun.max"
-        default:
-            return "sun.max.fill"
-        }
-    }
-}
-
-private struct VolumeStatusView: View {
-    let volume: Double
-    let isMuted: Bool
-    let lineWidth: CGFloat
-    let showsLine: Bool
-    let showsPercent: Bool
-    let size: CGSize
-
-    private var clampedVolume: Double {
-        isMuted ? 0 : min(max(volume, 0), 1)
-    }
-
-    private var percentage: Int {
-        Int((clampedVolume * 100).rounded())
-    }
-
-    private let contentVerticalOffset: CGFloat = 1.5
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: volumeSymbolName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.9))
-                .frame(width: 24, height: 24)
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 4) {
-                if showsLine {
-                    GeometryReader { geo in
-                        let width = max(geo.size.width, 1)
-                        let fillWidth = width * clampedVolume
-
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.16))
-                                .frame(height: 5)
-
-                            Capsule()
-                                .fill(Color.white.opacity(0.88))
-                                .frame(width: fillWidth, height: 5)
-                                .animation(.easeOut(duration: 0.12), value: clampedVolume)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .frame(width: lineWidth, height: 20)
-                } else if showsPercent {
-                    Text("\(percentage)")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .monospacedDigit()
-                        .frame(width: 30, alignment: .trailing)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(width: size.width, height: size.height)
-        .offset(y: contentVerticalOffset)
-    }
-
-    private var volumeSymbolName: String {
-        switch percentage {
-        case 0:
-            return "speaker.slash.fill"
-        case 1...33:
-            return "speaker.wave.1.fill"
-        case 34...66:
-            return "speaker.wave.2.fill"
-        default:
-            return "speaker.wave.3.fill"
-        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(source == .brightness ? "Brightness" : "Volume")
+        .accessibilityValue(Text(value, format: .percent.precision(.fractionLength(0))))
     }
 }

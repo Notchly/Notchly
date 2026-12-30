@@ -5,92 +5,81 @@
 //  Created by n0xbyte on 16.03.2026.
 //
 
-import Foundation
-import IOKit
-import IOKit.ps
 import Combine
+import Foundation
+import IOKit.ps
+import notify
 
+struct BatterySnapshot: Equatable {
+    let level: Int
+    let isCharging: Bool
+
+    init?(description: [String: Any]) {
+        guard description[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+              description[kIOPSIsPresentKey] as? Bool != false,
+              let current = description[kIOPSCurrentCapacityKey] as? Int,
+              let maximum = description[kIOPSMaxCapacityKey] as? Int,
+              maximum > 0 else { return nil }
+
+        let bounded = min(max(current, 0), maximum)
+        level = Int((Double(bounded) * 100 / Double(maximum)).rounded())
+        isCharging = description[kIOPSIsChargingKey] as? Bool == true ||
+            description[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
+    }
+
+    static func read() -> BatterySnapshot? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else {
+            return nil
+        }
+
+        for source in sources {
+            if let description = IOPSGetPowerSourceDescription(info, source)?
+                .takeUnretainedValue() as? [String: Any],
+               let battery = BatterySnapshot(description: description) {
+                return battery
+            }
+        }
+        return nil
+    }
+}
+
+@MainActor
 final class BatteryManager: ObservableObject {
-    @Published var batteryLevel: Int = 0
-    @Published var isCharging: Bool = false
-    @Published var isBatteryAvailable: Bool = true
-    @Published var powerSource: String = "Unknown"
+    @Published private(set) var battery: BatterySnapshot?
+    var batteryLevel: Int { battery?.level ?? 0 }
+    var isCharging: Bool { battery?.isCharging ?? false }
+    var isBatteryAvailable: Bool { battery != nil }
 
-    private var timer: Timer?
-    private let musicManager: MusicManager
+    private var notificationToken: Int32?
+    private var fallbackTimer: Timer?
 
-    init(musicManager: MusicManager) {
-        self.musicManager = musicManager
-
-        updateBatteryInfo()
-        startMonitoring()
+    init() {
+        var token: Int32 = 0
+        // IOKit posts this for both charge updates and changes in the active power source.
+        let result = notify_register_dispatch(kIOPSNotifyTimeRemaining, &token, .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        if result == NOTIFY_STATUS_OK {
+            notificationToken = token
+        } else {
+            let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+            timer.tolerance = 3
+            fallbackTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        refresh()
     }
 
     deinit {
-        timer?.invalidate()
+        if let notificationToken { notify_cancel(notificationToken) }
+        fallbackTimer?.invalidate()
     }
 
-    func startMonitoring() {
-        timer?.invalidate()
-
-        let timer = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
-            guard let self else { return }
-
-            guard !self.shouldPauseBatteryUpdates else {
-                return
-            }
-
-            self.updateBatteryInfo()
-        }
-
-        timer.tolerance = 3.0
-        self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    private var shouldPauseBatteryUpdates: Bool {
-        musicManager.hasNowPlayingContent
-    }
-
-    func updateBatteryInfo() {
-        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef],
-              let source = sources.first,
-              let description = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any] else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if self.isBatteryAvailable {
-                    self.isBatteryAvailable = false
-                }
-                if self.powerSource != "Unknown" {
-                    self.powerSource = "Unknown"
-                }
-            }
-            return
-        }
-
-        let current = description[kIOPSCurrentCapacityKey as String] as? Int ?? 0
-        let max = description[kIOPSMaxCapacityKey as String] as? Int ?? 100
-        let charging = description[kIOPSIsChargingKey as String] as? Bool ?? false
-        let powerSourceState = description[kIOPSPowerSourceStateKey as String] as? String ?? ""
-        let percent = max > 0 ? Int((Double(current) / Double(max)) * 100.0) : 0
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let nextIsCharging = charging || powerSourceState == kIOPSACPowerValue
-
-            if self.batteryLevel != percent {
-                self.batteryLevel = percent
-            }
-            if self.isCharging != nextIsCharging {
-                self.isCharging = nextIsCharging
-            }
-            if !self.isBatteryAvailable {
-                self.isBatteryAvailable = true
-            }
-            if self.powerSource != powerSourceState {
-                self.powerSource = powerSourceState
-            }
-        }
+    private func refresh() {
+        let next = BatterySnapshot.read()
+        if battery != next { battery = next }
     }
 }

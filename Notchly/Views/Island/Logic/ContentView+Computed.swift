@@ -9,21 +9,14 @@ import SwiftUI
 import AppKit
 
 extension ContentView {
-    @ViewBuilder
-    private var nonAgentFallbackView: some View {
-        if settingsManager.showMusic && musicManager.hasNowPlayingContent {
-            musicContainer
-        } else if settingsManager.showBattery {
-            islandContainer
-        } else {
-            emptyBar
-        }
+    var hasPlayableMusic: Bool {
+        settingsManager.showMusic && musicManager.hasNowPlayingContent
     }
 
     var layout: IslandLayout {
         IslandLayout(
-            status: layoutStatus,
-            isMusicModule: usesMusicLayout,
+            status: status,
+            isMusicModule: hasPlayableMusic,
             showChargingPop: showChargingPop,
             isMusicVolumeControlExpanded: showMusicVolumeControl,
             closedHeight: closedHeight,
@@ -33,107 +26,119 @@ extension ContentView {
         )
     }
 
+    var showsCodexActivity: Bool {
+        status == .closed && activeAgentEvent == nil && !showChargingPop &&
+            settingsManager.codexIndicatorPosition == nil && agentEventManager.codexSessions.count > 0
+    }
+
+    var compactPanelSize: CGSize {
+        let size = usesIdleNotchSize ? idleNotchSize : layout.closedSize
+        guard showsCodexActivity else { return size }
+        let cameraWidth = (currentScreen?.safeAreaInsets.top ?? 0) > 0 ? configuredIdleIslandWidth : 0
+        return layout.sizeWithActivity(size, cutoutWidth: cameraWidth)
+    }
+
+    var compactContentSize: CGSize {
+        var size = compactPanelSize
+        if showsCodexActivity { size.width -= IslandLayout.activityInset }
+        return size
+    }
+
+    @ViewBuilder
     var activeModuleView: some View {
-        Group {
-            let hasActiveAgentEvent = activeAgentEvent != nil
-
-            if isAgentMusicTransitionActive {
-                musicContainer
-            } else if isStandaloneAgentPresentationActive {
-                agentContainer
-            } else if dynamicManager.currentModule == .agent,
-                      agentEventManager.currentEvent == nil,
-                      settingsManager.showMusic,
-                      musicManager.hasNowPlayingContent {
-                musicContainer
-            } else if dynamicManager.currentModule == .agent, hasActiveAgentEvent {
-                agentContainer
-            } else if status == .focusCollapse ||
-                status == .focusPreview ||
-                status == .brightnessCollapse ||
-                status == .brightnessPreview ||
-                status == .volumeCollapse ||
-                status == .volumePreview ||
-                status == .networkIdle ||
-                status == .networkClosed ||
-                status == .networkPreview {
-                musicContainer
-            } else if settingsManager.showMusic &&
-                musicManager.hasNowPlayingContent &&
-                (musicStartUsesIdleWidth || !stagedMusicAutoOpenKey.isEmpty) {
-                musicContainer
-            } else {
-                switch dynamicManager.currentModule {
-                case .agent:
-                    if hasActiveAgentEvent {
-                        agentContainer
-                    } else {
-                        nonAgentFallbackView
+        if !isBrowsingTools && !hasPlayableMusic && activeAgentEvent != nil {
+            agentContainer
+        } else {
+            // All interactive tabs share one top-anchored silhouette. The outgoing
+            // controls cannot hold the background open or draw past its lower edge.
+            let size = isBrowsingTools ? IslandLayout.toolsSize(contentHeight: toolContentHeight)
+                                       : status == .closed ? compactPanelSize : layout.islandSize
+            let radius = isBrowsingTools ? IslandLayout.toolsRadius : layout.cornerRadius
+            IslandContainerView(
+                size: size, cornerRadius: radius, spacing: layout.spacing,
+                shadowOpacity: status == .opened || status == .popping ? 0.2 : 0
+            ) {
+                ZStack(alignment: .top) {
+                    if hasPlayableMusic || usesStatusOverlay {
+                        musicContent
+                            .padding(.leading, showsCodexActivity ? IslandLayout.activityInset : 0)
+                    } else if hasBatteryPanel && !isBrowsingTools &&
+                                (status == .opened || dynamicManager.currentModule == .battery ||
+                                 dynamicManager.currentModule == .agent) {
+                        batteryContent
+                            .padding(.leading, showsCodexActivity ? IslandLayout.activityInset : 0)
+                    } else if status != .opened {
+                        RoundedRectangle(cornerRadius: radius)
+                            .strokeBorder(.white.opacity(isHovered ? 0.09 : 0.04), lineWidth: 1)
+                            .overlay {
+                                IslandClickCatcher { selectTool(.timer) }
+                                    .padding(.leading, showsCodexActivity ? IslandLayout.activityInset : 0)
+                            }
                     }
-                case .battery:
-                    if settingsManager.showBattery {
-                        islandContainer
-                    } else {
-                        emptyBar
+                    if status == .opened {
+                        IslandTabContent(previous: previousTool, selected: selectedTool, motion: tabMotion, size: size) {
+                            if isBrowsingTools {
+                                toolsContent
+                            } else if hasPlayableMusic {
+                                expandedMusicContent
+                            } else {
+                                expandedBatteryContent
+                            }
+                        }
+                        .transition(expandedTransition)
+                        .zIndex(3)
+                        if isBrowsingTools, let toolMediaStatus {
+                            toolMediaIndicator(toolMediaStatus)
+                                .zIndex(4)
+                        }
                     }
-                case .music:
-                    musicContainer
-                case .none:
-                    emptyBar
                 }
+                .frame(width: size.width, height: size.height, alignment: .top)
+                .overlay(alignment: .leading) {
+                    if showsCodexActivity, let start = agentEventManager.codexSessions.oldestStart {
+                        CodexRunningView(start: start, count: agentEventManager.codexSessions.count,
+                                         controller: codexIndicator)
+                            .padding(.leading, 6)
+                            .transition(compactTransition)
+                    }
+                }
+                .clipShape(.rect(bottomLeadingRadius: radius, bottomTrailingRadius: radius))
             }
+            .animation(closeAnimation, value: showsCodexActivity)
         }
     }
 
-    var layoutStatus: IslandStatus {
-        return status
+    var closeAnimation: Animation? {
+        guard animationsEnabled, !reduceMotion else { return nil }
+        return IslandMotion.collapse
     }
 
-    var usesMusicLayout: Bool {
-        if dynamicManager.currentModule == .music || isAgentMusicTransitionActive {
-            return true
-        }
+    var expandedTransition: AnyTransition {
+        guard animationsEnabled, !reduceMotion else { return .opacity }
+        return IslandMotion.expanded
+    }
 
-        guard settingsManager.showMusic,
-              musicManager.hasNowPlayingContent else { return false }
+    var compactTransition: AnyTransition {
+        guard animationsEnabled, !reduceMotion else { return .opacity }
+        return IslandMotion.compact
+    }
 
+    private var usesStatusOverlay: Bool {
         switch status {
-        case .opened, .musicPreview, .agentCollapse, .agentPreview:
+        case .focusCollapse, .focusPreview, .brightnessCollapse, .brightnessPreview,
+             .volumeCollapse, .volumePreview, .networkIdle, .networkClosed, .networkPreview:
             return true
-        case .closed, .popping, .focusCollapse, .focusPreview, .brightnessCollapse, .brightnessPreview, .volumeCollapse, .volumePreview, .networkIdle, .networkClosed, .networkPreview:
+        default:
             return false
         }
-    }
-
-    var canShowAgentOverMusic: Bool {
-        guard settingsManager.showMusic else { return false }
-        guard musicManager.isPlaying else { return false }
-        guard musicManager.hasNowPlayingContent else { return false }
-
-        switch status {
-        case .closed, .opened, .musicPreview:
-            return true
-        case .popping, .focusCollapse, .focusPreview, .brightnessCollapse, .brightnessPreview, .volumeCollapse, .volumePreview, .networkIdle, .networkClosed, .networkPreview, .agentCollapse, .agentPreview:
-            return false
-        }
-    }
-
-    var showsAgentOverMusic: Bool {
-        agentEventManager.currentEvent != nil && canShowAgentOverMusic
     }
 
     var activeAgentEvent: AgentEvent? {
-        displayedAgentEvent ?? agentEventManager.currentEvent
-    }
-
-    var isStandaloneAgentPresentationActive: Bool {
-        guard !isAgentMusicTransitionActive else { return false }
-        guard activeAgentEvent != nil else { return false }
-        return status == .agentPreview || status == .agentCollapse
+        agentPresentation?.event ?? agentEventManager.currentEvent
     }
 
     var isAgentAlertBlockingOtherEvents: Bool {
-        activeAgentEvent != nil || isAgentMusicTransitionActive
+        activeAgentEvent != nil
     }
 
     var closedHeight: CGFloat {
@@ -256,7 +261,7 @@ extension ContentView {
     }
 
     var artworkTransitionKey: String {
-        "\(musicManager.trackTitle)|\(musicManager.artistName)|\(musicManager.albumTitle)"
+        musicManager.wallpaperArtworkIdentity
     }
 
     var musicProgress: CGFloat {
@@ -291,9 +296,9 @@ extension ContentView {
 
     var closedTextColor: Color {
         if batteryManager.batteryLevel <= settingsManager.lowBatteryThreshold && !batteryManager.isCharging {
-            return Color(red: 1.0, green: 0.83, blue: 0.83)
+            return .red
         }
-        return .white
+        return .primary
     }
 
     var progressColor: Color {
@@ -303,6 +308,7 @@ extension ContentView {
     }
 
     var batterySymbolName: String {
+        if batteryManager.isCharging { return "battery.100percent.bolt" }
         switch batteryManager.batteryLevel {
         case 0..<10: return "battery.0"
         case 10..<40: return "battery.25"
@@ -322,10 +328,6 @@ extension ContentView {
         .interactiveSpring(duration: 0.5, extraBounce: 0.01, blendDuration: 0.125)
     }
 
-    var agentMusicHeightAnimation: Animation {
-        .smooth(duration: 0.68, extraBounce: 0)
-    }
-    
     func formatPlaybackTime(_ totalSeconds: TimeInterval) -> String {
         let seconds = max(0, Int(totalSeconds.rounded()))
         let hours = seconds / 3600

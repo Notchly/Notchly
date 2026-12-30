@@ -6,12 +6,19 @@
 //
 
 import AppKit
+import Combine
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let environment = AppEnvironment()
     private var startupTask: Task<Void, Never>?
-    private var didValidateSingleInstance = false
+    private var networkSetting: AnyCancellable?
+    private var grokBotSetting: AnyCancellable?
+    private lazy var grokBotMonitor = GrokBotNotificationMonitor { [weak self] in
+        guard let self, self.environment.lockScreenOverlayModel.state == .music else { return }
+        self.environment.agentEventManager.receiveGrokBotNotification()
+    }
+    private var isPrimaryInstance: Bool?
 
     private lazy var menuController = AppMenuController(
         settingsWindow: environment.settingsWindow,
@@ -22,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private lazy var lockScreenController = LockScreenStateController(
         model: environment.lockScreenOverlayModel,
+        onLocked: { ShelfQuickLook.close() },
         onUnlocked: { [environment] in
             environment.lockScreenWallpaperManager.hide()
         }
@@ -43,8 +51,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menuController.install()
         environment.agentEventManager.start()
+        grokBotSetting = environment.settingsManager.$showGrokBotNotifications
+            .removeDuplicates()
+            .sink { [weak self] enabled in
+                if enabled { self?.grokBotMonitor.start() } else { self?.grokBotMonitor.stop() }
+            }
         environment.musicManager.start()
-        environment.networkStatusManager.start()
+        let network = environment.networkStatusManager
+        networkSetting = environment.settingsManager.$showNetworkStatus
+            .removeDuplicates()
+            .sink { enabled in
+                if enabled { network.start() } else { network.stop() }
+            }
         overlayController.show()
         environment.lockScreenIdentityManager.start(
             observing: environment.lockScreenOverlayModel
@@ -68,12 +86,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard isPrimaryInstance == true else { return }
         startupTask?.cancel()
         startupTask = nil
+        ShelfQuickLook.close()
         environment.musicManager.stop()
+        grokBotSetting = nil
+        grokBotMonitor.stop()
         environment.agentEventManager.stop()
         environment.focusManager.stop()
         environment.brightnessManager.stop()
+        networkSetting = nil
         environment.networkStatusManager.stop()
         environment.lockScreenIdentityManager.stop()
         lockScreenController.stop()
@@ -82,8 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func validateSingleRunningInstance() -> Bool {
-        guard !didValidateSingleInstance else { return true }
-        didValidateSingleInstance = true
+        if let isPrimaryInstance { return isPrimaryInstance }
+        isPrimaryInstance = true
 
         guard let bundleIdentifier = Bundle.main.bundleIdentifier else {
             return true
@@ -97,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
+        isPrimaryInstance = false
         existingInstance.activate(options: [.activateAllWindows])
         NSApp.terminate(nil)
         return false

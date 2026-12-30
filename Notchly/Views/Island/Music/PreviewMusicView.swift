@@ -28,8 +28,7 @@ struct PreviewMusicView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     } else {
                         Image(systemName: "music.note")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .font(.title3)
                             .frame(width: 22, height: 22)
                     }
                 }
@@ -46,14 +45,14 @@ struct PreviewMusicView: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "music.note")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
 
                 MarqueeText(
                     text: combinedPreviewText,
-                    font: .system(size: 12, weight: .medium),
-                    nsFont: .systemFont(ofSize: 12, weight: .medium),
-                    color: NSColor.white.withAlphaComponent(0.5),
+                    font: .callout,
+                    nsFont: .preferredFont(forTextStyle: .callout),
+                    color: .secondaryLabelColor,
                     speed: 18,
                     maxLength: nil,
                     maxRenderWidth: nil
@@ -64,6 +63,5 @@ struct PreviewMusicView: View {
         }
         .padding(.horizontal, 12)
         .frame(width: size.width, height: size.height, alignment: .top)
-        .foregroundStyle(.white)
     }
 }

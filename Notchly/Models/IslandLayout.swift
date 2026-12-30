@@ -8,6 +8,15 @@
 import SwiftUI
 
 struct IslandLayout {
+    static let toolsSize = CGSize(width: 392, height: 262)
+    static let toolContentHeight: CGFloat = 176
+    static let toolsRadius: CGFloat = 28
+
+    static func toolsSize(contentHeight: CGFloat) -> CGSize {
+        let margins = toolsSize.height - toolContentHeight
+        return CGSize(width: toolsSize.width, height: margins + contentHeight)
+    }
+
     let status: IslandStatus
     let isMusicModule: Bool
     let showChargingPop: Bool
@@ -25,6 +34,15 @@ struct IslandLayout {
 
     var closedSize: CGSize {
         CGSize(width: baseWidth, height: closedHeight)
+    }
+
+    static let activityInset: CGFloat = 32
+    static let activityTimeWidth: CGFloat = 44
+
+    func sizeWithActivity(_ size: CGSize, cutoutWidth: CGFloat) -> CGSize {
+        // The timer takes the place of artwork on hover. Keep the hit target fixed.
+        let side = Self.activityInset + Self.activityTimeWidth
+        return CGSize(width: min(416, max(size.width, cutoutWidth + 2 * side)), height: size.height)
     }
 
     var idleWidth: CGFloat {
@@ -108,7 +126,8 @@ struct IslandLayout {
         case .closed:
             return closedSize
         case .opened:
-            return isMusicModule ? musicOpenedSize : openedSize
+            let panel = isMusicModule ? musicOpenedSize : openedSize
+            return CGSize(width: panel.width, height: panel.height + 38)
         case .popping:
             return showChargingPop ? chargingSize : closedSize
         case .musicPreview:
@@ -172,4 +191,31 @@ struct IslandLayout {
             return 24
         }
     }
+}
+
+/// Keep the camera edge fixed. The controls clear the shrinking silhouette
+/// before the compact artwork and activity indicators return.
+enum IslandMotion {
+    static let collapseCurve = UnitCurve.bezier(
+        startControlPoint: .init(x: 0.32, y: 0.02),
+        endControlPoint: .init(x: 0.16, y: 1)
+    )
+    static let collapse = Animation.timingCurve(collapseCurve, duration: 0.38)
+
+    static let expanded = AnyTransition.asymmetric(
+        insertion: .scale(scale: 0.96, anchor: .top).combined(with: .opacity)
+            .animation(.easeOut(duration: 0.21).delay(0.06)),
+        removal: .scale(scale: 0.94, anchor: .top).combined(with: .offset(y: -14)).combined(with: .opacity)
+            .animation(.easeOut(duration: 0.13))
+    )
+
+    static let compact = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.15).delay(0.12)),
+        removal: .opacity.animation(.easeOut(duration: 0.10))
+    )
+
+    static let toolbar = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.12)),
+        removal: .opacity.animation(.easeOut(duration: 0.09))
+    )
 }

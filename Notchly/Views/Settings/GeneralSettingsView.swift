@@ -6,96 +6,175 @@
 //
 
 import SwiftUI
+import Combine
+import ApplicationServices
 
 struct GeneralSettingsView: View {
     @ObservedObject var settingsManager: SettingsManager
     @ObservedObject var lockScreenIdentityManager: LockScreenIdentityManager
+    @State private var hasAccessibility = AXIsProcessTrusted()
+    @State private var retryFailed = false
+
+    private var mediaKeyDescription: String {
+        guard settingsManager.islandMediaKeys else {
+            return "Use the island for supported volume, mute and brightness keys."
+        }
+        switch settingsManager.mediaKeyStatus {
+        case .inactive:
+            return "Enable Sound or Brightness for the keys you want to control."
+        case .needsAccessibility:
+            return "macOS is showing its sliders. Allow Accessibility for this copy of Notchly to use the island."
+        case .unavailable:
+            return retryFailed
+                ? "The filter still couldn’t start. Check Accessibility and relaunch Notchly."
+                : "The keyboard filter couldn’t start. macOS is handling the keys."
+        case .active:
+            return "Keyboard filter active. macOS handles unsupported controls and keys while the island is hidden."
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    DisplayTargetPicker(
-                        selection: $settingsManager.displayTarget
-                    )
+        Form {
+            Section("Display") {
+                DisplayTargetPicker(settings: settingsManager)
+                SettingsSliderRow(
+                    title: "Island Width",
+                    subtitle: "Set the base width of the island.",
+                    value: $settingsManager.islandWidth,
+                    range: 280...360,
+                    step: 2,
+                    displayValue: "\(Int(settingsManager.islandWidth)) px"
+                )
+                SettingsToggleRow(
+                    title: "Hide in Full Screen",
+                    subtitle: "Hide the island when the active app is in full screen.",
+                    isOn: $settingsManager.hideNotchWhenFullscreen
+                )
+            }
 
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Island Width")
-                                    .font(.system(size: 13, weight: .medium))
-
-                                Text("Set the base width used by the dynamic island.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer()
-
-                            Text("\(Int(settingsManager.islandWidth))px")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-
-                        Slider(
-                            value: $settingsManager.islandWidth,
-                            in: 280...360,
-                            step: 2
-                        )
+            Section("Displays Without a Notch") {
+                Toggle(
+                    "Show track title and artist while closed",
+                    isOn: $settingsManager.showTrackOnUnobstructedDisplays
+                )
+                LabeledContent("Position") {
+                    Slider(value: horizontalPosition, in: -1...1) {
+                        Text("Horizontal position")
+                    } minimumValueLabel: {
+                        Image(systemName: "align.horizontal.left")
+                    } maximumValueLabel: {
+                        Image(systemName: "align.horizontal.right")
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    SettingsToggleRow(
-                        title: "Launch at Login",
-                        subtitle: "Open Notchly automatically when you sign in.",
-                        isOn: $settingsManager.launchAtLogin
-                    )
-
-                    SettingsDivider()
-
-                    LockScreenProfileSettingsRow(
-                        manager: lockScreenIdentityManager
-                    )
-
-                    SettingsDivider()
-
-                    SettingsToggleRow(
-                        title: "Hide in Fullscreen",
-                        subtitle: "Hide the island while the active app is fullscreen.",
-                        isOn: $settingsManager.hideNotchWhenFullscreen
-                    )
-
-                    SettingsDivider()
-
-                    SettingsToggleRow(
-                        title: "Network Status",
-                        subtitle: "Show Wi-Fi, Personal Hotspot, and internet availability changes.",
-                        isOn: $settingsManager.showNetworkStatus
-                    )
-
-                    SettingsDivider()
-
-                    UnlockSoundSettingsRow(
-                        isEnabled: $settingsManager.enableLockSound
-                    )
+                    .labelsHidden()
+                    .frame(minWidth: 140, maxWidth: 260)
+                    Button("Center") { settingsManager.displayPosition = 0 }
+                        .disabled(abs(settingsManager.displayPosition) < 0.001)
                 }
             }
+
+            Section("System") {
+                SettingsToggleRow(
+                    title: "Launch at Login",
+                    subtitle: "Open Notchly automatically when you sign in.",
+                    isOn: Binding(
+                        get: { settingsManager.launchAtLogin },
+                        set: settingsManager.setLaunchAtLogin
+                    )
+                )
+                SettingsToggleRow(
+                    title: "Network Status",
+                    subtitle: "Show Wi-Fi, Personal Hotspot, and internet availability changes.",
+                    isOn: $settingsManager.showNetworkStatus
+                )
+            }
+
+            Section("Lock Screen") {
+                LockScreenProfileSettingsRow(manager: lockScreenIdentityManager)
+                SoundPreviewRow(
+                    title: "Unlock Sound",
+                    subtitle: "Play a subtle sound when your Mac unlocks.",
+                    isEnabled: $settingsManager.enableLockSound
+                ) {
+                    UnlockSoundPlayer.shared.play(bypassThrottle: true)
+                }
+            }
+
+            keyboardSection
         }
+        .formStyle(.grouped)
         .onAppear {
+            hasAccessibility = AXIsProcessTrusted()
+            settingsManager.retryKeyControls.send()
             lockScreenIdentityManager.refreshAuthorizationState()
+        }
+        .onChange(of: settingsManager.mediaKeyStatus) { _, _ in
+            retryFailed = false
+            hasAccessibility = AXIsProcessTrusted()
         }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification
         )) { _ in
+            hasAccessibility = AXIsProcessTrusted()
+            settingsManager.refreshLaunchAtLoginStatus()
             lockScreenIdentityManager.refreshAuthorizationState()
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    // Keep fine positioning without drawing a hundred tick marks in the form.
+    private var horizontalPosition: Binding<Double> {
+        Binding(
+            get: { settingsManager.displayPosition },
+            set: { settingsManager.displayPosition = ($0 / 0.02).rounded() * 0.02 }
+        )
+    }
+
+    private var keyboardSection: some View {
+        Section("Keyboard & Clipboard") {
+            SettingsToggleRow(
+                title: "Clipboard History",
+                subtitle: "Keep up to 10 copies while unlocked. Press ⌃⌥V, then click or press Return to paste.",
+                isOn: $settingsManager.clipboardHistoryEnabled
+            )
+            if settingsManager.clipboardHistoryEnabled {
+                SettingsToggleRow(
+                    title: "Hold ⌘V for History",
+                    subtitle: "Hold for 0.35 seconds to choose an item. A quick tap pastes on release.",
+                    isOn: $settingsManager.holdToShowClipboard
+                )
+            }
+
+            SettingsToggleRow(
+                title: "Island-Only Volume and Brightness",
+                subtitle: mediaKeyDescription,
+                isOn: $settingsManager.islandMediaKeys
+            )
+            if settingsManager.islandMediaKeys && settingsManager.mediaKeyStatus == .unavailable {
+                Button("Retry") {
+                    settingsManager.retryKeyControls.send()
+                    retryFailed = settingsManager.mediaKeyStatus == .unavailable
+                }
+            }
+            if !hasAccessibility && (settingsManager.clipboardHistoryEnabled || settingsManager.islandMediaKeys) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if settingsManager.clipboardHistoryEnabled {
+                        Text("Accessibility also enables direct paste and holding ⌘V.")
+                    }
+                    Text("If you have multiple copies, add the running app in Privacy & Security → Accessibility.")
+                    HStack {
+                        Button("Show Running App in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                        }
+                        Spacer()
+                        Button("Allow Access") {
+                            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                            hasAccessibility = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                            settingsManager.retryKeyControls.send()
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
@@ -103,36 +182,20 @@ private struct LockScreenProfileSettingsRow: View {
     @ObservedObject var manager: LockScreenIdentityManager
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Hide Lock Screen Profile")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Text(description)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 16)
-
+        LabeledContent {
             if manager.authorizationState == .enabled {
-                Label("Enabled", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.green)
+                Label("Enabled", systemImage: "checkmark.circle")
             } else {
                 Button(actionTitle) {
                     manager.requestAuthorizationFromSettings()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
                 .disabled(manager.authorizationState == .unavailable)
             }
+        } label: {
+            Text("Hide Lock Screen Profile")
+            Text(description)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
     }
 
     private var description: String {
@@ -155,445 +218,43 @@ private struct LockScreenProfileSettingsRow: View {
     }
 }
 
-private struct UnlockSoundSettingsRow: View {
-    @Binding var isEnabled: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("Unlock Sound")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-
-                    Button {
-                        UnlockSoundPlayer.shared.play(bypassThrottle: true)
-                    } label: {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 7, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .frame(width: 18, height: 18)
-                            .background(.white.opacity(0.12))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Preview Unlock Sound")
-                }
-
-                Text("Play a subtle sound when your Mac unlocks.")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 16)
-
-            Toggle("", isOn: $isEnabled)
-                .toggleStyle(.switch)
-                .labelsHidden()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-    }
-}
-
-struct CodexSettingsView: View {
-    @ObservedObject var settingsManager: SettingsManager
-    @ObservedObject var codexHookIntegrationManager: CodexHookIntegrationManager
-    @ObservedObject var claudeHookIntegrationManager: ClaudeHookIntegrationManager
-    @ObservedObject var cursorHookIntegrationManager: CursorHookIntegrationManager
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    AgentHookIntegrationRow(
-                        title: "Codex Alerts",
-                        manager: codexHookIntegrationManager,
-                        description: "Shows running tasks, elapsed time, approvals and completions. Review the hooks in Codex after installing."
-                    )
-
-                    SettingsDivider()
-
-                    AgentHookIntegrationRow(
-                        title: "Claude Code Alerts",
-                        manager: claudeHookIntegrationManager,
-                        description: "Shows approval, waiting, completion, and failure alerts from Claude Code terminal sessions."
-                    )
-
-                    SettingsDivider()
-
-                    AgentHookIntegrationRow(
-                        title: "Cursor Alerts",
-                        manager: cursorHookIntegrationManager,
-                        description: "Shows Cursor shell approval and completion alerts using local Cursor hooks."
-                    )
-
-                    SettingsDivider()
-
-                    CodexAlertSoundSettingsRow(
-                        title: "Need Approval Sound",
-                        subtitle: "Play a subtle sound when an AI agent is waiting for approval.",
-                        kind: .accessRequest,
-                        isEnabled: $settingsManager.enableCodexApprovalAlertSound
-                    )
-
-                    SettingsDivider()
-
-                    CodexAlertSoundSettingsRow(
-                        title: "Task Completed Sound",
-                        subtitle: "Play a subtle sound when an AI agent finishes a task.",
-                        kind: .completed,
-                        isEnabled: $settingsManager.enableCodexCompletedAlertSound
-                    )
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Job Done Duration")
-                                    .font(.system(size: 13, weight: .medium))
-
-                                Text("How long AI agent completion alerts stay visible before returning to music.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer()
-
-                            Text(String(format: "%.1fs", settingsManager.codexCompletedAlertDuration))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-
-                        Slider(
-                            value: $settingsManager.codexCompletedAlertDuration,
-                            in: 1.5...6.0,
-                            step: 0.1
-                        )
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-            }
-        }
-        .onAppear {
-            codexHookIntegrationManager.refreshStatus()
-            claudeHookIntegrationManager.refreshStatus()
-            cursorHookIntegrationManager.refreshStatus()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            codexHookIntegrationManager.refreshStatus()
-            claudeHookIntegrationManager.refreshStatus()
-            cursorHookIntegrationManager.refreshStatus()
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-}
-
-private struct CodexAlertSoundSettingsRow: View {
-    let title: String
-    let subtitle: String
-    let kind: AgentEventKind
-    @Binding var isEnabled: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-
-                    previewButton(
-                        kind: kind,
-                        accessibilityLabel: "Preview \(title)"
-                    )
-                }
-
-                Text(subtitle)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 16)
-
-            Toggle("", isOn: $isEnabled)
-                .toggleStyle(.switch)
-                .labelsHidden()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func previewButton(
-        kind: AgentEventKind,
-        accessibilityLabel: String
-    ) -> some View {
-        Button {
-            CodexAlertSoundPlayer.shared.play(for: kind, bypassThrottle: true)
-        } label: {
-            Image(systemName: "play.fill")
-                .font(.system(size: 7, weight: .bold))
-                .foregroundStyle(.white.opacity(0.78))
-                .frame(width: 18, height: 18)
-                .background(.white.opacity(0.12))
-                .clipShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-    }
-}
-
-private protocol AgentHookIntegrationManaging: ObservableObject {
-    var installState: AgentHookInstallState { get }
-    var isInstalled: Bool { get }
-    var configPreview: String { get }
-    func refreshStatus()
-    func install()
-}
-
-extension CodexHookIntegrationManager: AgentHookIntegrationManaging {}
-extension ClaudeHookIntegrationManager: AgentHookIntegrationManaging {}
-extension CursorHookIntegrationManager: AgentHookIntegrationManaging {}
-
-private struct AgentHookIntegrationRow<Manager: AgentHookIntegrationManaging>: View {
-    let title: String
-    @ObservedObject var manager: Manager
-    let description: String
-    @State private var isPreviewVisible = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text(title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-
-                        Text(statusText)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(statusColor)
-                            .padding(.horizontal, 8)
-                            .frame(height: 22)
-                            .background(statusColor.opacity(0.16))
-                            .clipShape(Capsule())
-                    }
-
-                    Text(descriptionText)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-
-                Spacer(minLength: 16)
-
-                Button {
-                    isPreviewVisible.toggle()
-                } label: {
-                    Text(isPreviewVisible ? "Hide Details" : "Show Details")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(SubtleHoverButtonStyle(
-                    pressedScale: 0.96,
-                    hoverScale: 1.025,
-                    hoverBackgroundOpacity: 0.08,
-                    cornerRadius: 16
-                ))
-
-                Button {
-                    manager.install()
-                } label: {
-                    Text(installButtonTitle)
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(manager.isInstalled ? Color.white.opacity(0.08) : Color.accentColor.opacity(0.26))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(SubtleHoverButtonStyle(
-                    pressedScale: 0.96,
-                    hoverScale: 1.025,
-                    hoverBackgroundOpacity: 0.08,
-                    cornerRadius: 16
-                ))
-            }
-
-            if isPreviewVisible {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Notchly only adds local hook commands. They save status events and session identifiers locally, without saving prompts or responses.")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(manager.configPreview)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.primary.opacity(0.82))
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.black.opacity(0.22))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                        }
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var statusText: String {
-        switch manager.installState {
-        case .unknown:
-            return "Checking"
-        case .installing:
-            return "Installing"
-        case .installed:
-            return "Enabled"
-        case .notInstalled:
-            return "Not configured"
-        case .failed:
-            return "Failed"
-        }
-    }
-
-    private var statusColor: Color {
-        switch manager.installState {
-        case .installed:
-            return .green
-        case .failed:
-            return .red
-        case .unknown, .installing:
-            return .secondary
-        case .notInstalled:
-            return .orange
-        }
-    }
-
-    private var descriptionText: String {
-        if case let .failed(message) = manager.installState {
-            return message
-        }
-
-        return description
-    }
-
-    private var installButtonTitle: String {
-        switch manager.installState {
-        case .installing:
-            return "Installing..."
-        case .installed:
-            return "Reinstall"
-        default:
-            return "Install Hook"
-        }
-    }
-}
-
 private struct DisplayTargetPicker: View {
-    @Binding var selection: DisplayTarget
+    @ObservedObject var settings: SettingsManager
+    @State private var displays = NSScreen.screens
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Display")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Text("Choose where Notchly appears.")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(spacing: 10) {
-                ForEach(DisplayTarget.allCases, id: \.self) { target in
-                    DisplayTargetOption(
-                        target: target,
-                        isSelected: selection == target
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            selection = target
-                        }
-                    }
-                }
-            }
+    private var choices: [(id: String, name: String)] {
+        displays.enumerated().compactMap { index, screen in
+            guard let id = DisplayPlacement.identifier(for: screen) else { return nil }
+            return (id, "\(index + 1) · \(screen.localizedName)")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
-}
-
-private struct DisplayTargetOption: View {
-    let target: DisplayTarget
-    let isSelected: Bool
-    let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isSelected ? Color.accentColor.opacity(0.28) : Color.white.opacity(0.08))
-                        .frame(width: 54, height: 42)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(isSelected ? Color.accentColor.opacity(0.62) : Color.white.opacity(0.08), lineWidth: 1)
-                        }
-
-                    Image(systemName: target.symbolName)
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(isSelected ? .white : .secondary)
-                        .frame(width: 54, height: 42)
-
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white, Color.accentColor)
-                            .offset(x: 4, y: -4)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(target.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-
-                    Text(target.subtitle)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
-                }
-
-                Spacer(minLength: 0)
+        Picker("Preferred Display", selection: $settings.pinnedDisplayID) {
+            Text("Automatic").tag("")
+            if !settings.pinnedDisplayID.isEmpty && !choices.contains(where: { $0.id == settings.pinnedDisplayID }) {
+                Text("Disconnected").tag(settings.pinnedDisplayID)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 62)
-            .frame(maxWidth: .infinity)
-            .background(isSelected ? Color.accentColor.opacity(0.18) : Color.black.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isSelected ? Color.accentColor.opacity(0.5) : Color.white.opacity(0.08), lineWidth: 1)
+            ForEach(choices, id: \.id) { choice in
+                Text(choice.name).tag(choice.id)
             }
         }
-        .buttonStyle(.plain)
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSApplication.didChangeScreenParametersNotification
+        )) { _ in
+            displays = NSScreen.screens
+        }
+
+        Picker(selection: $settings.displayTarget) {
+            ForEach(DisplayTarget.allCases, id: \.self) { target in
+                Label(target.title, systemImage: target.symbolName).tag(target)
+            }
+        } label: {
+            Text(settings.pinnedDisplayID.isEmpty ? "Automatic Selection" : "Fallback Display")
+            Text(settings.pinnedDisplayID.isEmpty
+                 ? settings.displayTarget.subtitle
+                 : "Used when your preferred display is disconnected.")
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

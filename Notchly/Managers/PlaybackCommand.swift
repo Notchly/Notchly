@@ -27,6 +27,11 @@ nonisolated enum PlaybackCommand {
         return freshID == bundleID ? .system : .unavailable
     }
 
+    func canSkipDirectly(bundleID: String, musicEnabled: Bool, spotifyEnabled: Bool) -> Bool {
+        (self == .next || self == .previous) &&
+            route(bundleID: bundleID, freshID: "", musicEnabled: musicEnabled, spotifyEnabled: spotifyEnabled) == .direct
+    }
+
     private var eventID: AEEventID {
         switch self {
         case .toggle: 0x506C5073
@@ -50,5 +55,25 @@ nonisolated enum PlaybackCommand {
                 throw NSError(domain: NSOSStatusErrorDomain, code: Int(error.int32Value))
             }
         }.value
+    }
+}
+
+/// Keep rapid commands bound to the player the user was looking at.
+struct PlaybackQueue {
+    private var entries: [(command: PlaybackCommand, player: String)] = []
+    var isEmpty: Bool { entries.isEmpty }
+
+    mutating func append(_ command: PlaybackCommand, player: String) -> Bool {
+        guard entries.count < 12 else { return false }
+        entries.append((command, player))
+        return true
+    }
+
+    mutating func take(for player: String) -> PlaybackCommand? {
+        while let first = entries.first {
+            entries.removeFirst()
+            if first.player == player { return first.command }
+        }
+        return nil
     }
 }

@@ -48,6 +48,8 @@ final class LockScreenIdentityManager: ObservableObject {
     private var approvalPollingTask: Task<Void, Never>?
     private var lockUIRefreshTask: Task<Void, Never>?
     private var identityReleaseTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var retryCount = 0
 
     func start(observing model: LockScreenOverlayModel) {
         guard !hasStarted else { return }
@@ -144,15 +146,13 @@ final class LockScreenIdentityManager: ObservableObject {
             self.applicationActiveObserver = nil
         }
 
+        resetRetries()
         restoreSynchronouslyIfPossible()
-        connection?.invalidate()
-        connection = nil
-        requestInFlight = false
-        lastAppliedHidden = nil
+        disconnect()
     }
 
     private func setDesiredHidden(_ hidden: Bool) {
-        NSLog("[LockScreenIdentity] Desired hidden state: %@", hidden.description)
+        resetRetries()
         if hidden {
             identityReleaseTask?.cancel()
             identityReleaseTask = nil
@@ -203,13 +203,16 @@ final class LockScreenIdentityManager: ObservableObject {
         let applicationElement = AXUIElementCreateApplication(
             loginWindow.processIdentifier
         )
+        AXUIElementSetMessagingTimeout(applicationElement, 0.25)
         var currentValue: CFTypeRef?
         let readResult = AXUIElementCopyAttributeValue(
             applicationElement,
             Constants.enhancedUserInterfaceAttribute,
             &currentValue
         )
-        let originalValue = (currentValue as? NSNumber)?.boolValue ?? false
+        guard readResult == .success, let originalValue = (currentValue as? NSNumber)?.boolValue else {
+            return
+        }
         let temporaryValue: CFBoolean = originalValue
             ? kCFBooleanFalse
             : kCFBooleanTrue
@@ -390,7 +393,7 @@ final class LockScreenIdentityManager: ObservableObject {
     }
 
     private func connectIfNeeded() {
-        guard desiredHidden, daemonService.status == .enabled else { return }
+        guard hasStarted, desiredHidden, retryTask == nil, daemonService.status == .enabled else { return }
 
         guard connection == nil else {
             applyDesiredStateIfPossible()
@@ -407,80 +410,94 @@ final class LockScreenIdentityManager: ObservableObject {
         newConnection.remoteObjectInterface = NSXPCInterface(
             with: LockScreenIdentityHelperProtocol.self
         )
-        newConnection.interruptionHandler = { [weak self] in
+        newConnection.interruptionHandler = { [weak self, weak newConnection] in
             Task { @MainActor in
-                self?.handleConnectionLost()
+                guard let newConnection else { return }
+                self?.handleConnectionLost(newConnection)
             }
         }
-        newConnection.invalidationHandler = { [weak self] in
-            Task { @MainActor in
-                self?.handleConnectionLost()
-            }
-        }
-        newConnection.resume()
-
+        newConnection.invalidationHandler = newConnection.interruptionHandler
         connection = newConnection
-        lastAppliedHidden = nil
+        newConnection.resume()
         applyDesiredStateIfPossible()
     }
 
-    private func handleConnectionLost() {
+    private func disconnect() {
         connection?.invalidationHandler = nil
         connection?.interruptionHandler = nil
+        connection?.invalidate()
         connection = nil
         requestInFlight = false
         lastAppliedHidden = nil
+    }
 
-        guard hasStarted,
-              desiredHidden,
-              daemonService.status == .enabled else { return }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            self?.connectIfNeeded()
+    private func resetRetries() {
+        retryTask?.cancel()
+        retryTask = nil
+        retryCount = 0
+    }
+
+    private func handleConnectionLost(_ failed: NSXPCConnection) {
+        // The proxy error, interruption and invalidation can all arrive for a
+        // single failure. Only the current connection may change the lease.
+        guard connection === failed else { return }
+        disconnect()
+
+        let delays: [Duration] = [.milliseconds(250), .seconds(1), .seconds(4)]
+        guard hasStarted, desiredHidden, identityReleaseTask == nil,
+              retryCount < delays.count else { return }
+        let delay = delays[retryCount]
+        retryCount += 1
+        retryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.retryTask = nil
+            self.connectIfNeeded()
         }
     }
 
     private func applyDesiredStateIfPossible() {
-        guard !requestInFlight,
-              lastAppliedHidden != desiredHidden,
-              let helper = helperProxy() else {
-            return
-        }
+        guard !requestInFlight, lastAppliedHidden != desiredHidden,
+              let connection, let helper = helperProxy(for: connection) else { return }
 
         let requestedHidden = desiredHidden
-        NSLog("[LockScreenIdentity] Sending hidden state: %@", requestedHidden.description)
         requestInFlight = true
-        helper.setIdentityHidden(requestedHidden) { [weak self] success, message in
+        helper.setIdentityHidden(requestedHidden) { [weak self, weak connection] success, message in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, let connection, self.connection === connection else { return }
                 self.requestInFlight = false
-
-                if success {
-                    NSLog("[LockScreenIdentity] Applied hidden state: %@", requestedHidden.description)
-                    self.lastAppliedHidden = requestedHidden
-                    self.refreshNativeLockUI(repeating: requestedHidden ? 3 : 1)
-                } else if let message {
-                    NSLog("[LockScreenIdentity] Helper request failed: %@", message)
+                guard success else {
+                    if let message { NSLog("[LockScreenIdentity] Helper request failed: %@", message) }
+                    // Invalidation also asks the helper to release any outstanding lease.
+                    self.handleConnectionLost(connection)
+                    return
                 }
 
-                self.applyDesiredStateIfPossible()
+                self.resetRetries()
+                self.lastAppliedHidden = requestedHidden
+                self.refreshNativeLockUI(repeating: requestedHidden ? 3 : 1)
+                if self.desiredHidden != requestedHidden {
+                    self.applyDesiredStateIfPossible()
+                } else if !requestedHidden {
+                    self.disconnect()
+                }
             }
         }
     }
 
-    private func helperProxy() -> LockScreenIdentityHelperProtocol? {
-        connection?.remoteObjectProxyWithErrorHandler { [weak self] error in
+    private func helperProxy(for connection: NSXPCConnection) -> LockScreenIdentityHelperProtocol? {
+        connection.remoteObjectProxyWithErrorHandler { [weak self, weak connection] error in
             print("[LockScreenIdentity] XPC error: \(error)")
             Task { @MainActor in
-                self?.handleConnectionLost()
+                guard let connection else { return }
+                self?.handleConnectionLost(connection)
             }
         } as? LockScreenIdentityHelperProtocol
     }
 
     private func restoreSynchronouslyIfPossible() {
-        guard lastAppliedHidden == true,
-              let helper = helperProxy() else {
+        guard lastAppliedHidden == true || requestInFlight,
+              let connection, let helper = helperProxy(for: connection) else {
             return
         }
 

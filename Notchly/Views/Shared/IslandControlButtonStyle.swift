@@ -13,8 +13,8 @@ struct IslandControlButtonStyle: ButtonStyle {
     let hoverBackgroundOpacity: Double
 
     init(
-        pressedScale: CGFloat = 0.92,
-        hoverScale: CGFloat = 1.08,
+        pressedScale: CGFloat = 0.97,
+        hoverScale: CGFloat = 1,
         hoverBackgroundOpacity: Double = 0.09
     ) {
         self.pressedScale = pressedScale
@@ -28,7 +28,7 @@ struct IslandControlButtonStyle: ButtonStyle {
             pressedScale: pressedScale,
             hoverScale: hoverScale,
             hoverBackgroundOpacity: hoverBackgroundOpacity,
-            cornerRadius: 12
+            cornerRadius: 6
         )
     }
 }
@@ -40,10 +40,10 @@ struct SubtleHoverButtonStyle: ButtonStyle {
     let cornerRadius: CGFloat
 
     init(
-        pressedScale: CGFloat = 0.97,
-        hoverScale: CGFloat = 1.012,
+        pressedScale: CGFloat = 1,
+        hoverScale: CGFloat = 1,
         hoverBackgroundOpacity: Double = 0.08,
-        cornerRadius: CGFloat = 10
+        cornerRadius: CGFloat = 6
     ) {
         self.pressedScale = pressedScale
         self.hoverScale = hoverScale
@@ -70,9 +70,11 @@ private struct HoverButtonBody: View {
     let cornerRadius: CGFloat
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var scale: CGFloat {
+        guard !reduceMotion else { return 1 }
         if configuration.isPressed { return pressedScale }
         if isHovered && isEnabled { return hoverScale }
         return 1.0
@@ -89,16 +91,11 @@ private struct HoverButtonBody: View {
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .background {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(.white.opacity(backgroundOpacity))
+                    .fill(Color.primary.opacity(backgroundOpacity))
             }
             .scaleEffect(scale)
             .opacity(isEnabled ? 1.0 : 0.5)
-            .onHover { hovering in
-                withAnimation(.interactiveSpring(duration: 0.18, extraBounce: 0.08)) {
-                    isHovered = hovering
-                }
-            }
-            .animation(.interactiveSpring(duration: 0.18, extraBounce: 0.08), value: configuration.isPressed)
-            .animation(.interactiveSpring(duration: 0.18, extraBounce: 0.08), value: isEnabled)
+            .onHover { isHovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: backgroundOpacity)
     }
 }

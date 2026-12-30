@@ -10,27 +10,31 @@ import SwiftUI
 struct ChargingPopView: View {
     let batteryLevel: Int
     let symbolName: String
+    let showsLabel: Bool
     let size: CGSize
 
     var body: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Image(systemName: symbolName)
-                    .font(.system(size: 15, weight: .semibold))
+        HStack {
+            Image(systemName: symbolName)
+                .font(.title3)
+                .foregroundStyle(.green)
 
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 9, weight: .bold))
-                    .offset(y: 0.5)
-            }
+            Spacer()
 
             Text("\(batteryLevel)%")
-                .font(.system(size: 13, weight: .semibold))
-
-            Text("Charging")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.72))
+                .font(.headline)
+                .monospacedDigit()
         }
-        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
         .frame(width: size.width, height: size.height)
+        .overlay {
+            if showsLabel {
+                Text("Charging")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Charging, \(batteryLevel)%")
     }
 }

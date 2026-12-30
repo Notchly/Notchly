@@ -7,11 +7,21 @@
 
 import SwiftUI
 
-struct IslandMaskView: View {
-    let size: CGSize
-    let cornerRadius: CGFloat
+struct IslandMaskView: View, Animatable {
+    var size: CGSize
+    var cornerRadius: CGFloat
     let spacing: CGFloat
     let showsTopCornerCutouts: Bool
+
+    // Keep both cutouts attached to the moving sides. SwiftUI handles height
+    // with the top-aligned frame so the camera edge stays fixed.
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(size.width, cornerRadius) }
+        set {
+            size.width = newValue.first
+            cornerRadius = newValue.second
+        }
+    }
 
     init(
         size: CGSize,

@@ -9,15 +9,18 @@ import SwiftUI
 import AppKit
 
 struct ScrollSwipeCatcher: NSViewRepresentable {
+    var singleSwipe = false
     var onScroll: (CGFloat, CGFloat) -> Void
 
     func makeNSView(context: Context) -> ScrollTrackingView {
         let view = ScrollTrackingView()
+        view.singleSwipe = singleSwipe
         view.onScroll = onScroll
         return view
     }
 
     func updateNSView(_ nsView: ScrollTrackingView, context: Context) {
+        nsView.singleSwipe = singleSwipe
         nsView.onScroll = onScroll
     }
 }
@@ -25,6 +28,8 @@ struct ScrollSwipeCatcher: NSViewRepresentable {
 final class ScrollTrackingView: NSView {
     var onScroll: ((CGFloat, CGFloat) -> Void)?
 
+    var singleSwipe = false
+    private var swipe = TrackSwipe()
     private var scrollMonitor: Any?
 
     override init(frame frameRect: NSRect) {
@@ -56,6 +61,10 @@ final class ScrollTrackingView: NSView {
 
             guard self.bounds.contains(pointInView) else { return event }
 
+            if self.singleSwipe && !self.swipe.accepts(
+                dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+                phase: event.phase, momentum: event.momentumPhase, timestamp: event.timestamp
+            ) { return event }
             self.onScroll?(event.scrollingDeltaX, event.scrollingDeltaY)
             return event
         }

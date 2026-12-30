@@ -9,7 +9,8 @@ import SwiftUI
 import AppKit
 
 struct LockScreenTrack: Equatable, Identifiable {
-    let id: UUID
+    let id: String
+    let artworkID: String
     let title: String
     let artist: String
     let artwork: NSImage?
@@ -129,7 +130,7 @@ struct LockScreenMusicView: View {
             .scaleEffect(playerScale)
             .overlay(alignment: .top) {
                 expandedArtworkView
-                    .offset(y: -expandedArtworkSize - 18)
+                    .offset(y: -expandedArtworkSize - LockScreenPlayerLayout.artworkGap)
             }
             .opacity(hasAppeared ? 1 : 0)
             .scaleEffect(hasAppeared ? 1 : 0.96)
@@ -149,16 +150,13 @@ struct LockScreenMusicView: View {
 
     @ViewBuilder
     private var playerSurface: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         if #available(macOS 26.0, *) {
             playerContent
-                .glassEffect(
-                    .clear.interactive(),
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-                )
+                .glassEffect(.regular.interactive(), in: shape)
         } else {
             playerContent
-                .background(.ultraThinMaterial)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .background(.regularMaterial, in: shape)
         }
     }
 
@@ -211,22 +209,14 @@ struct LockScreenMusicView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.96))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .font(.headline)
 
                 Text(artist)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.80))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
+            .lineLimit(1)
             .id(track.id)
-            .frame(
-                maxWidth: 165,
-                alignment: .leading
-            )
             .contentTransition(.opacity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: track.id)
 
@@ -250,19 +240,16 @@ struct LockScreenMusicView: View {
                 artworkSurface(artwork, expanded: false)
                     .frame(width: 48, height: 48)
             } else {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.10))
+                Image(systemName: "music.note")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
                     .frame(width: 48, height: 48)
-                    .overlay {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.75))
-                    }
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             }
         }
         .frame(width: 48, height: 48)
         .accessibilityLabel("\(title) artwork")
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: track.id)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: track.artworkID)
     }
 
     @ViewBuilder
@@ -287,7 +274,7 @@ struct LockScreenMusicView: View {
                 artworkSurface(artwork, expanded: true)
                     .frame(width: expandedArtworkSize, height: expandedArtworkSize)
                     .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: track.id)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: track.artworkID)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Collapse \(title) artwork")
@@ -303,7 +290,7 @@ struct LockScreenMusicView: View {
                     .interpolation(.high)
                     .antialiased(true)
                     .scaledToFill()
-                    .id(track.id)
+                    .id(track.artworkID)
                     .transition(expanded ? expandedArtworkTrackTransition : .opacity)
             }
             .clipShape(shape)
@@ -331,8 +318,7 @@ private struct LockScreenLivestreamView: View {
                 .frame(width: 7, height: 7)
 
             Text("Livestream")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.88))
+                .font(.callout.weight(.medium))
 
             Spacer()
         }
@@ -375,24 +361,22 @@ struct PlaybackProgressView: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(formattedCurrentTime)
-                .frame(width: 30, alignment: .leading)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .frame(minWidth: 30, alignment: .leading)
 
             GeometryReader { geometry in
                 let width = max(geometry.size.width, 1)
-                let fillWidth = max(10, width * clampedProgress)
+                let fillWidth = width * clampedProgress
                 let thumbVisible = isHovering || isDragging
 
                 ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.28))
-                        .frame(height: 8)
-
-                    Capsule()
-                        .fill(Color.white.opacity(0.90))
-                        .frame(width: min(fillWidth, width), height: 8)
+                    ProgressView(value: clampedProgress)
+                        .progressViewStyle(.linear)
+                        .tint(.primary)
 
                     Circle()
-                        .fill(Color.white.opacity(0.96))
+                        .fill(.primary)
                         .frame(width: 8, height: 8)
                         .shadow(color: Color.black.opacity(0.18), radius: 2, y: 1)
                         .offset(x: min(max(fillWidth - 4, 0), max(width - 8, 0)))
@@ -433,11 +417,12 @@ struct PlaybackProgressView: View {
             .accessibilityValue("\(formattedCurrentTime) of \(formattedDuration)")
 
             Text(formattedRemainingTime)
-                .frame(width: 30, alignment: .trailing)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .frame(minWidth: 30, alignment: .trailing)
         }
-        .font(.system(size: 10, weight: .medium, design: .rounded))
+        .font(.caption)
         .monospacedDigit()
-        .foregroundStyle(Color.white.opacity(0.78))
         .frame(height: 20)
     }
 
@@ -477,30 +462,22 @@ struct PlaybackControlsView: View {
         HStack {
             Button(action: onToggleShuffle) {
                 Image(systemName: "shuffle")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(
-                        isShuffleEnabled
-                            ? Color.white.opacity(0.96)
-                            : Color.white.opacity(0.62)
-                    )
+                    .foregroundStyle(isShuffleEnabled ? Color.accentColor : .secondary)
                     .frame(width: 34, height: 34)
             }
             .buttonStyle(LockScreenControlButtonStyle())
             .disabled(isLivestream || !isShuffleAvailable)
-            .opacity((isLivestream || !isShuffleAvailable) ? 0.4 : 1)
             .accessibilityLabel(isShuffleEnabled ? "Disable Shuffle" : "Enable Shuffle")
+            .accessibilityAddTraits(isShuffleEnabled ? .isSelected : [])
 
             Spacer()
 
             Button(action: onPrevious) {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.96))
                     .frame(width: 34, height: 34)
             }
             .buttonStyle(LockScreenControlButtonStyle())
             .disabled(isLivestream)
-            .opacity(isLivestream ? 0.4 : 1)
             .accessibilityLabel("Previous Track")
 
             Spacer()
@@ -511,18 +488,15 @@ struct PlaybackControlsView: View {
                     case .loading:
                         ProgressView()
                             .controlSize(.small)
-                            .tint(.white)
                     case .playing:
                         Image(systemName: "pause.fill")
-                            .font(.system(size: 18, weight: .bold))
                             .contentTransition(.symbolEffect(.replace))
                     case .paused:
                         Image(systemName: "play.fill")
-                            .font(.system(size: 18, weight: .bold))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .foregroundStyle(Color.white.opacity(0.98))
+                .font(.title2.weight(.semibold))
                 .frame(width: 38, height: 38)
             }
             .buttonStyle(LockScreenControlButtonStyle(pressedScale: 0.9))
@@ -533,27 +507,24 @@ struct PlaybackControlsView: View {
 
             Button(action: onNext) {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.96))
                     .frame(width: 34, height: 34)
             }
             .buttonStyle(LockScreenControlButtonStyle())
             .disabled(isLivestream)
-            .opacity(isLivestream ? 0.4 : 1)
             .accessibilityLabel("Next Track")
 
             Spacer()
 
             Button(action: onToggleOutputMute) {
                 Image(systemName: volumeIconName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.80))
+                    .foregroundStyle(.secondary)
                     .frame(width: 34, height: 34)
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(LockScreenControlButtonStyle())
             .accessibilityLabel(isOutputMuted || outputVolume <= 0.01 ? "Unmute" : "Mute")
         }
+        .font(.headline)
         .frame(height: 38)
     }
 }
@@ -688,7 +659,7 @@ private struct LockScreenControlButtonBody: View {
             .contentShape(Circle())
             .background {
                 Circle()
-                    .fill(Color.white.opacity(backgroundOpacity))
+                    .fill(Color.primary.opacity(backgroundOpacity))
             }
             .scaleEffect(scale)
             .opacity(isEnabled ? 1 : 0.42)
@@ -720,7 +691,7 @@ private struct AudioActivityIndicator: View {
             HStack(alignment: .center, spacing: 2) {
                 ForEach(Array(normalizedLevels.enumerated()), id: \.offset) { index, level in
                     Capsule()
-                        .fill(Color.white.opacity(isActive ? 0.90 : 0.56))
+                        .fill(isActive ? Color.primary : .secondary)
                         .frame(
                             width: 2,
                             height: isActive && !reduceMotion
@@ -742,8 +713,7 @@ private struct AudioActivityIndicator: View {
 
             if let skipIndicator {
                 Image(systemName: skipIndicator)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.headline)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
         }
@@ -837,7 +807,7 @@ enum LockScreenMusicTimeFormatter {
 
 #Preview("Missing Artwork") {
     LockScreenMusicPreviewContainer(
-        track: LockScreenTrack(id: UUID(), title: "No Cover", artist: "System Audio", artwork: nil),
+        track: LockScreenTrack(id: "no-cover", artworkID: "", title: "No Cover", artist: "System Audio", artwork: nil),
         playbackState: .paused,
         progress: 0.28,
         currentTime: 37,
@@ -949,7 +919,8 @@ private extension LockScreenTrack {
         artist: String = "Daniel Lopatin"
     ) -> LockScreenTrack {
         LockScreenTrack(
-            id: UUID(),
+            id: title,
+            artworkID: title,
             title: title,
             artist: artist,
             artwork: PreviewArtworkFactory.makeArtwork()

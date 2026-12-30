@@ -12,7 +12,14 @@ import Combine
 final class CodexHookIntegrationManager: ObservableObject {
     @Published private(set) var installState: AgentHookInstallState = .unknown
 
-    private let fileManager = FileManager.default
+    private let files: CodexHookFiles
+
+    init(
+        configDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex"),
+        hookDirectory: URL = URL.applicationSupportDirectory.appending(path: "Notchly/bin")
+    ) {
+        files = CodexHookFiles(codexConfigDirectoryURL: configDirectory, hookDirectoryURL: hookDirectory)
+    }
 
     var isInstalled: Bool {
         if case .installed = installState {
@@ -20,6 +27,38 @@ final class CodexHookIntegrationManager: ObservableObject {
         }
         return false
     }
+
+    var configPreview: String { files.configPreview }
+    var hookScript: String { files.hookScript }
+    func updatedConfig(_ config: String) -> String { files.updatedConfig(config) }
+
+    func refreshStatus() {
+        // Activation notifications may arrive during a write or after a failed attempt.
+        if case .installing = installState { return }
+        let installed = files.isHookInstalled()
+        if case .failed = installState, !installed { return }
+        installState = installed ? .installed : .notInstalled
+    }
+
+    func install() async {
+        if case .installing = installState { return }
+        installState = .installing
+        do {
+            guard try await files.installAndVerify() else {
+                installState = .failed("Couldn’t verify the Codex hook script or config.toml. Check the hook entries in Show Details and try again.")
+                return
+            }
+            installState = .installed
+        } catch {
+            installState = .failed(error.localizedDescription)
+        }
+    }
+}
+
+private nonisolated struct CodexHookFiles: Sendable {
+    let codexConfigDirectoryURL: URL
+    let hookDirectoryURL: URL
+    private var fileManager: FileManager { .default }
 
     private let hooks = [
         ("UserPromptSubmit", "started"),
@@ -58,20 +97,11 @@ final class CodexHookIntegrationManager: ObservableObject {
         """
     }
 
-    func refreshStatus() {
-        installState = isHookInstalled() ? .installed : .notInstalled
-    }
-
-    func install() {
-        installState = .installing
-
-        do {
-            try installHookScript()
-            try updateCodexConfig()
-            refreshStatus()
-        } catch {
-            installState = .failed(error.localizedDescription)
-        }
+    @concurrent
+    func installAndVerify() async throws -> Bool {
+        try installHookScript()
+        try updateCodexConfig()
+        return isHookInstalled()
     }
 
     private func installHookScript() throws {
@@ -98,17 +128,23 @@ final class CodexHookIntegrationManager: ObservableObject {
             config = try String(contentsOf: codexConfigURL, encoding: .utf8)
         }
 
-        try updatedConfig(config).write(to: codexConfigURL, atomically: true, encoding: .utf8)
+        let updated = updatedConfig(config)
+        if updated != config {
+            try updated.write(to: codexConfigURL, atomically: true, encoding: .utf8)
+        }
     }
 
     func updatedConfig(_ config: String) -> String {
-        var lines = enableCodexHooks(in: config).components(separatedBy: .newlines)
+        var lines = config.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        enableCodexHooks(in: &lines)
+        let actions = hooks.map(\.1) + ["approved"]
+        let managed = Set(actions.map { "command = '\(hookCommand($0))'" })
         for index in lines.indices.reversed() where index < lines.count {
             let handler = lines[index].trimmingCharacters(in: .whitespaces)
             guard handler.hasPrefix("[[hooks."), handler.hasSuffix(".hooks]]"),
                   index + 2 < lines.count,
                   lines[index + 1].trimmingCharacters(in: .whitespaces) == "type = \"command\"",
-                  lines[index + 2].trimmingCharacters(in: .whitespaces).hasPrefix("command = '\"\(hookScriptURL.path)\" ")
+                  managed.contains(lines[index + 2].trimmingCharacters(in: .whitespaces))
             else { continue }
             let parent = handler.replacingOccurrences(of: ".hooks]]", with: "]]")
             let next = lines.dropFirst(index + 3).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -121,79 +157,68 @@ final class CodexHookIntegrationManager: ObservableObject {
         return lines.joined(separator: "\n") + "\n\n# Notchly Codex alerts\n" + hookBlocks + "\n"
     }
 
-    private func containsHookCommand(_ config: String, eventName: String, command: String) -> Bool {
-        let eventHeader = "[[hooks.\(eventName)]]"
-        let handlerHeader = "[[hooks.\(eventName).hooks]]"
-        var isInsideEvent = false
-
-        for line in config.components(separatedBy: .newlines) {
-            let trimmedLine = line.trimmingCharacters(in: .whitespaces)
-
-            if trimmedLine == eventHeader || trimmedLine == handlerHeader {
-                isInsideEvent = true
-                continue
-            }
-
-            if trimmedLine.hasPrefix("[[hooks."),
-               trimmedLine != eventHeader,
-               trimmedLine != handlerHeader {
-                isInsideEvent = false
-            }
-
-            if isInsideEvent, trimmedLine.contains(command) {
-                return true
-            }
-        }
-
-        return false
-    }
-
-    private func enableCodexHooks(in config: String) -> String {
-        var lines = config.components(separatedBy: .newlines)
-
-        guard let featuresIndex = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "[features]" }) else {
+    private func enableCodexHooks(in lines: inout [String]) {
+        guard let featuresIndex = lines.firstIndex(where: {
+            $0.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces) == "[features]"
+        }) else {
             if !lines.isEmpty, lines.last?.isEmpty == false {
                 lines.append("")
             }
             lines.append("[features]")
             lines.append("hooks = true")
-            return lines.joined(separator: "\n")
+            return
         }
 
         var sectionEndIndex = lines.index(after: featuresIndex)
         while sectionEndIndex < lines.endIndex {
             let trimmedLine = lines[sectionEndIndex].trimmingCharacters(in: .whitespaces)
-            if trimmedLine.hasPrefix("[") && trimmedLine.hasSuffix("]") {
+            if trimmedLine.hasPrefix("[") && trimmedLine.contains("]") {
                 break
             }
             sectionEndIndex = lines.index(after: sectionEndIndex)
         }
 
-        if let existingIndex = lines[lines.index(after: featuresIndex)..<sectionEndIndex]
-            .firstIndex(where: {
-                let trimmedLine = $0.trimmingCharacters(in: .whitespaces)
-                let key = trimmedLine.prefix { $0 != "=" }.trimmingCharacters(in: .whitespaces)
-                return key == "hooks" || key == "codex_hooks"
-            }) {
-            lines[existingIndex] = "hooks = true"
+        let section = lines[lines.index(after: featuresIndex)..<sectionEndIndex]
+        func key(_ line: String) -> String {
+            line.prefix { $0 != "=" }.trimmingCharacters(in: .whitespaces)
+        }
+        if let index = section.firstIndex(where: { key($0) == "hooks" })
+            ?? section.firstIndex(where: { key($0) == "codex_hooks" }) {
+            let comment = lines[index].firstIndex(of: "#").map { " " + lines[index][$0...] } ?? ""
+            lines[index] = "hooks = true" + comment
         } else {
             lines.insert("hooks = true", at: sectionEndIndex)
         }
-
-        return lines.joined(separator: "\n")
     }
 
-    private func isHookInstalled() -> Bool {
+    func isHookInstalled() -> Bool {
         guard fileManager.isExecutableFile(atPath: hookScriptURL.path),
-              let config = try? String(contentsOf: codexConfigURL, encoding: .utf8) else {
-            return false
-        }
+              (try? String(contentsOf: hookScriptURL, encoding: .utf8)) == hookScript,
+              let config = try? String(contentsOf: codexConfigURL, encoding: .utf8) else { return false }
 
-        return config.contains("hooks = true") &&
-            (try? String(contentsOf: hookScriptURL, encoding: .utf8)) == hookScript &&
-            hooks.allSatisfy { name, action in
-                containsHookCommand(config, eventName: name, command: hookCommand(action))
+        // Match the exact handlers Notchly writes. A commented example, a custom
+        // command with the same prefix or an unrelated "hooks" setting is not sufficient.
+        var missing = Dictionary(uniqueKeysWithValues: hooks.map { name, action in
+            ("[[hooks.\(name).hooks]]", "command = '\(hookCommand(action))'")
+        })
+        var section = ""
+        var enabled = false
+        var commandType = false
+        for line in config.split(whereSeparator: \.isNewline) {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if text.hasPrefix("[") {
+                section = text.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+                commandType = false
+            } else if section == "[features]" {
+                let setting = text.prefix { $0 != "#" }.filter { !$0.isWhitespace }
+                if setting == "hooks=true" { enabled = true }
+            } else if text == "type = \"command\"" {
+                commandType = true
+            } else if commandType, text == missing[section] {
+                missing.removeValue(forKey: section)
             }
+        }
+        return enabled && missing.isEmpty
     }
 
     var hookScript: String {
@@ -236,20 +261,8 @@ final class CodexHookIntegrationManager: ObservableObject {
         """#
     }
 
-    private var codexConfigDirectoryURL: URL {
-        fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent(".codex", isDirectory: true)
-    }
-
     private var codexConfigURL: URL {
         codexConfigDirectoryURL.appendingPathComponent("config.toml")
-    }
-
-    private var hookDirectoryURL: URL {
-        fileManager
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Notchly", isDirectory: true)
-            .appendingPathComponent("bin", isDirectory: true)
     }
 
     private var hookScriptURL: URL {

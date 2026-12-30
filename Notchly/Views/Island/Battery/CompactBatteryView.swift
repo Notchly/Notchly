@@ -18,13 +18,14 @@ struct CompactBatteryView: View {
     var body: some View {
         HStack(spacing: 0) {
             Image(systemName: symbolName)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.title3)
                 .foregroundStyle(iconColor)
 
             Spacer()
 
             Text("\(batteryLevel)%")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.headline)
+                .monospacedDigit()
                 .foregroundStyle(textColor)
                 .lineLimit(1)
         }

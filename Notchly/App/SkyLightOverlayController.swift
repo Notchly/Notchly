@@ -6,13 +6,14 @@
 //
 
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import Darwin
 import SwiftUI
 import SkyLightWindow
 
 private final class ManagedSpaceFullscreenDetector {
-    private typealias CopyManagedDisplaySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>
+    private typealias CopyManagedDisplaySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
 
     private let frameworkHandle: UnsafeMutableRawPointer?
     private let copyManagedDisplaySpaces: CopyManagedDisplaySpaces?
@@ -45,7 +46,7 @@ private final class ManagedSpaceFullscreenDetector {
         guard let copyManagedDisplaySpaces,
               let displayUUID = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
               let displayIdentifier = CFUUIDCreateString(nil, displayUUID) as String?,
-              let managedDisplays = copyManagedDisplaySpaces(connection)
+              let managedDisplays = copyManagedDisplaySpaces(connection)?
                 .takeRetainedValue() as? [[String: Any]],
               let managedDisplay = managedDisplays.first(where: {
                   ($0["Display Identifier"] as? String) == displayIdentifier
@@ -62,10 +63,35 @@ private final class ManagedSpaceFullscreenDetector {
 @MainActor
 final class SkyLightOverlayController {
     private let environment: AppEnvironment
+    private lazy var clipboardPopup = ClipboardPopupController(history: environment.fileShelf.history)
+    private lazy var clipboardShortcut = ClipboardShortcut { [weak self] in
+        guard let self, self.environment.lockScreenOverlayModel.state == .music,
+              self.environment.settingsManager.clipboardHistoryEnabled else { return }
+        self.clipboardPopup.toggle()
+    }
+    private var clipboardObserver: AnyCancellable?
+    private var keyObservers = Set<AnyCancellable>()
+    private var canShowMediaStatus = false
+    private lazy var keyControls = IslandKeyControls(
+        hold: PasteHold(
+            destination: { [weak self] in self?.pasteDestination() },
+            open: { [weak self] in self?.clipboardPopup.toggle() }
+        ),
+        apply: { [weak self] key, step in self?.applyMediaKey(key, step: step) ?? false },
+        statusChanged: { [weak self] status in
+            guard let settings = self?.environment.settingsManager, settings.mediaKeyStatus != status else { return }
+            settings.mediaKeyStatus = status
+        }
+    )
+    private lazy var codexIndicator = CodexIndicatorController(settings: environment.settingsManager) { [weak self] in
+        guard let self, let frame = self.islandWindowController?.window?.frame else { return nil }
+        return (CGPoint(x: frame.midX, y: frame.maxY), self.currentClosedHeight)
+    }
     private let managedSpaceFullscreenDetector = ManagedSpaceFullscreenDetector()
     private var islandWindowController: NSWindowController?
     private var lockScreenWindowController: NSWindowController?
     private var screenChangeObserver: NSObjectProtocol?
+    private var screenWakeObserver: NSObjectProtocol?
     private var screenRefreshTask: Task<Void, Never>?
     private var lockScreenWindowCloseTask: Task<Void, Never>?
     private var fullscreenRefreshTask: Task<Void, Never>?
@@ -81,19 +107,26 @@ final class SkyLightOverlayController {
     private var workspaceActivationObserver: NSObjectProtocol?
     private var activeSpaceObserver: NSObjectProtocol?
     private var isIslandHiddenForFullscreen = false
-    private var lockScreenWindowIsInteractive: Bool?
 
     init(environment: AppEnvironment) {
         self.environment = environment
     }
 
     func show() {
+        codexIndicator.start(agents: environment.agentEventManager, lock: environment.lockScreenOverlayModel)
         installScreenObserver()
         installSettingsObserver()
         updateOverlayScreen(force: true)
     }
 
     func stop() {
+        codexIndicator.stop()
+        keyObservers.removeAll()
+        keyControls.stop()
+        canShowMediaStatus = false
+        clipboardObserver = nil
+        updateClipboardShortcut(enabled: false)
+        environment.fileShelf.history.setMonitoring(false, locked: false)
         screenRefreshTask?.cancel()
         screenRefreshTask = nil
         lockScreenWindowCloseTask?.cancel()
@@ -116,6 +149,10 @@ final class SkyLightOverlayController {
             NotificationCenter.default.removeObserver(screenChangeObserver)
             self.screenChangeObserver = nil
         }
+        if let screenWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(screenWakeObserver)
+            self.screenWakeObserver = nil
+        }
 
         if let workspaceActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivationObserver)
@@ -131,7 +168,6 @@ final class SkyLightOverlayController {
         islandWindowController = nil
         lockScreenWindowController?.close()
         lockScreenWindowController = nil
-        lockScreenWindowIsInteractive = nil
         environment.lockScreenOverlayModel.isArtworkExpanded = false
         environment.lockScreenWallpaperManager.hide()
         currentScreenID = nil
@@ -152,17 +188,36 @@ final class SkyLightOverlayController {
                 self?.scheduleOverlayScreenRefresh()
             }
         }
+
+        screenWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard self?.environment.lockScreenOverlayModel.state == .locked else { return }
+                self?.scheduleOverlayScreenRefresh()
+            }
+        }
     }
 
     private func installSettingsObserver() {
         guard displayTargetCancellable == nil else { return }
 
-        displayTargetCancellable = environment.settingsManager.$displayTarget
-            .removeDuplicates()
+        let settings = environment.settingsManager
+        installKeyObservers(settings)
+        clipboardObserver = settings.$clipboardHistoryEnabled
+            .combineLatest(environment.lockScreenOverlayModel.$state)
+            .sink { [weak self] enabled, state in
+                guard let self else { return }
+                self.environment.fileShelf.history.setMonitoring(enabled, locked: state == .locked)
+                self.updateClipboardShortcut(enabled: enabled && state == .music)
+            }
+        displayTargetCancellable = settings.$displayTarget
+            .combineLatest(settings.$pinnedDisplayID, settings.$displayPosition)
+            .removeDuplicates { $0 == $1 }
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.updateOverlayScreen(force: true)
+                    self?.updateOverlayScreen()
                 }
             }
 
@@ -184,12 +239,15 @@ final class SkyLightOverlayController {
                 }
             }
 
-        musicContentCancellable = environment.musicManager.objectWillChange
-            .sink { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    await Task.yield()
-                    self?.refreshLockScreenWindowForMusicContent()
-                }
+        // SwiftUI updates the player in place. Only its availability changes
+        // whether the panel should intercept clicks on the lock screen.
+        musicContentCancellable = environment.musicManager.nowPlayingAvailability
+            .combineLatest(environment.settingsManager.$showMusic)
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .sink { [weak self] isInteractive in
+                guard let self, self.environment.lockScreenOverlayModel.state == .locked else { return }
+                self.lockScreenWindowController?.window?.ignoresMouseEvents = !isInteractive
             }
     }
 
@@ -208,6 +266,8 @@ final class SkyLightOverlayController {
     }
 
     private func updateOverlayScreen(force: Bool = false) {
+        codexIndicator.refresh()
+        environment.lockScreenWallpaperManager.recoverWhenIdle()
         guard let screen = targetScreen() else { return }
 
         let screenID = displayID(for: screen)
@@ -231,6 +291,9 @@ final class SkyLightOverlayController {
                     nextFrame,
                     scale: screen.backingScaleFactor
                 ) {
+                    if let host = lockScreenWindow.contentViewController as? NSHostingController<LockScreenOverlayRootView> {
+                        host.rootView = lockScreenPlayer(on: screen)
+                    }
                     lockScreenWindow.setFrame(nextFrame, display: true)
                 }
             }
@@ -242,7 +305,6 @@ final class SkyLightOverlayController {
         islandWindowController = nil
         lockScreenWindowController?.close()
         lockScreenWindowController = nil
-        lockScreenWindowIsInteractive = nil
         lockScreenWindowCloseTask?.cancel()
         lockScreenWindowCloseTask = nil
 
@@ -266,7 +328,7 @@ final class SkyLightOverlayController {
             updateLockScreenBackdrop()
             showLockScreenWindow(on: screen)
             lockScreenWindowController?.window?.ignoresMouseEvents =
-                !(lockScreenWindowIsInteractive ?? false)
+                !settingsManagerAllowsLockScreenPlayer
 
         case .music:
             environment.lockScreenWallpaperManager.hide()
@@ -302,6 +364,15 @@ final class SkyLightOverlayController {
         )
     }
 
+    private func lockScreenPlayer(on screen: NSScreen) -> LockScreenOverlayRootView {
+        LockScreenOverlayRootView(
+            model: environment.lockScreenOverlayModel,
+            settingsManager: environment.settingsManager,
+            musicManager: environment.musicManager,
+            layout: LockScreenPlayerLayout(screenSize: screen.frame.size)
+        )
+    }
+
     private func showLockScreenWindow(on screen: NSScreen) {
         guard lockScreenWindowController == nil else { return }
 
@@ -309,18 +380,6 @@ final class SkyLightOverlayController {
 
         let isInteractive = settingsManagerAllowsLockScreenPlayer
         let windowFrame = lockScreenWindowFrame(for: screen)
-        let playerYPosition = lockScreenPlayerYPosition(for: screen)
-        let expandedArtworkSize = lockScreenArtworkSize(for: screen)
-        let view = AnyView(
-            LockScreenOverlayRootView(
-                model: environment.lockScreenOverlayModel,
-                settingsManager: environment.settingsManager,
-                musicManager: environment.musicManager,
-                screenSize: windowFrame.size,
-                lockScreenPlayerYPosition: playerYPosition,
-                expandedArtworkSize: expandedArtworkSize
-            )
-        )
 
         let window = NSPanel(
             contentRect: windowFrame,
@@ -339,35 +398,19 @@ final class SkyLightOverlayController {
         ]
         window.canBecomeVisibleWithoutLogin = true
         window.ignoresMouseEvents = !isInteractive
-        window.contentViewController = NSHostingController(rootView: view)
+        window.contentViewController = NSHostingController(rootView: lockScreenPlayer(on: screen))
         configureTransparentLockScreenWindow(window)
         configureOverlayWindow(window)
         SkyLightOperator.shared.delegateWindow(window)
         window.setFrame(windowFrame, display: true)
 
         lockScreenWindowController = NSWindowController(window: window)
-        lockScreenWindowIsInteractive = isInteractive
         window.orderFrontRegardless()
         window.setFrame(windowFrame, display: true)
     }
 
     private var settingsManagerAllowsLockScreenPlayer: Bool {
         environment.settingsManager.showMusic && environment.musicManager.hasNowPlayingContent
-    }
-
-    private func refreshLockScreenWindowForMusicContent() {
-        guard environment.lockScreenOverlayModel.state == .locked,
-              let screen = screenForCurrentDisplay() else {
-            return
-        }
-
-        let shouldBeInteractive = settingsManagerAllowsLockScreenPlayer
-        guard lockScreenWindowIsInteractive != shouldBeInteractive else { return }
-
-        lockScreenWindowController?.close()
-        lockScreenWindowController = nil
-        lockScreenWindowIsInteractive = nil
-        showLockScreenWindow(on: screen)
     }
 
     private func configureTransparentLockScreenWindow(_ window: NSWindow?) {
@@ -398,7 +441,6 @@ final class SkyLightOverlayController {
             self.environment.lockScreenOverlayModel.isArtworkExpanded = false
             self.lockScreenWindowController?.close()
             self.lockScreenWindowController = nil
-            self.lockScreenWindowIsInteractive = nil
             self.showIslandWindow(on: screen)
             self.updateFullscreenMonitoring()
             self.lockScreenWindowCloseTask = nil
@@ -500,9 +542,73 @@ final class SkyLightOverlayController {
         fullscreenPollingTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                self?.evaluateFullscreenVisibility()
+                guard !Task.isCancelled, let self else { return }
+                self.evaluateFullscreenVisibility()
             }
+        }
+    }
+
+    private func installKeyObservers(_ settings: SettingsManager) {
+        settings.$islandMediaKeys.removeDuplicates()
+            .sink { ManualSystemControlMonitor.shared.islandOnly = $0 }
+            .store(in: &keyObservers)
+
+        DistributedNotificationCenter.default().publisher(for: Notification.Name(
+            kTISNotifySelectedKeyboardInputSourceChanged as String
+        ))
+        .receive(on: DispatchQueue.main)
+        .sink { _ in ClipboardPaste.refreshLayout() }
+        .store(in: &keyObservers)
+        ClipboardPaste.refreshLayout()
+
+        let hold = settings.$clipboardHistoryEnabled.combineLatest(settings.$holdToShowClipboard)
+            .map { $0 && $1 }
+        let media = settings.$islandMediaKeys.combineLatest(settings.$showSoundStatus, settings.$showBrightnessStatus)
+            .map { $0 && ($1 || $2) }
+        // Check trust again when the user returns from Accessibility settings.
+        let active = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didDeactivateApplicationNotification)
+                .filter { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == "com.apple.systempreferences" })
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification))
+            .map { _ in () }
+            .merge(with: settings.retryKeyControls)
+            .prepend(())
+        hold.combineLatest(media, environment.lockScreenOverlayModel.$state, active)
+            .sink { [weak self] hold, media, state, _ in
+                self?.keyControls.configure(paste: hold && state == .music, mediaKeys: media && state == .music)
+            }
+            .store(in: &keyObservers)
+    }
+
+    private func pasteDestination() -> pid_t? {
+        guard environment.lockScreenOverlayModel.state == .music,
+              environment.settingsManager.clipboardHistoryEnabled, environment.settingsManager.holdToShowClipboard,
+              !clipboardPopup.isOpen, !(NSApp.keyWindow is FileShelfIslandPanel),
+              let app = NSWorkspace.shared.frontmostApplication, app.isActive, app.processIdentifier != getpid(),
+              !IsSecureEventInputEnabled(), ClipboardPaste.available, !isScreenLocked() else { return nil }
+        return app.processIdentifier
+    }
+
+    private func applyMediaKey(_ key: Int, step: Float) -> Bool {
+        let settings = environment.settingsManager
+        guard settings.islandMediaKeys, environment.lockScreenOverlayModel.state == .music,
+              canShowMediaStatus, !isIslandHiddenForFullscreen, islandWindowController?.window?.isVisible == true,
+              !isScreenLocked() else { return false }
+        switch key {
+        case 0, 1, 7: return settings.showSoundStatus && environment.musicManager.handleVolumeKey(key, step: step)
+        case 2, 3: return settings.showBrightnessStatus && environment.brightnessManager.handleBrightnessKey(key, step: step)
+        default: return false
+        }
+    }
+
+    private func updateClipboardShortcut(enabled: Bool) {
+        let shelf = environment.fileShelf
+        if enabled {
+            shelf.historyShortcutAvailable = clipboardShortcut.register()
+        } else {
+            clipboardPopup.dismiss()
+            clipboardShortcut.unregister()
+            shelf.historyShortcutAvailable = false
         }
     }
 
@@ -510,6 +616,7 @@ final class SkyLightOverlayController {
         guard isIslandHiddenForFullscreen != hidden else { return }
 
         isIslandHiddenForFullscreen = hidden
+        codexIndicator.hiddenForFullscreen = hidden
 
         if hidden {
             islandWindowController?.window?.orderOut(nil)
@@ -601,7 +708,7 @@ final class SkyLightOverlayController {
 
     private func makeIslandWindowController(on screen: NSScreen) -> NSWindowController {
         let size = islandWindowSize
-        let window = NSPanel(
+        let window = FileShelfIslandPanel(
             contentRect: islandWindowFrame(for: screen, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -629,11 +736,17 @@ final class SkyLightOverlayController {
             dynamicManager: environment.dynamicManager,
             musicManager: environment.musicManager,
             focusManager: environment.focusManager,
+            timerManager: environment.timerManager,
+            agendaManager: environment.agendaManager,
+            fileShelf: environment.fileShelf,
             brightnessManager: environment.brightnessManager,
             networkStatusManager: environment.networkStatusManager,
             agentEventManager: environment.agentEventManager,
+            codexIndicator: codexIndicator,
             lockScreenOverlayModel: environment.lockScreenOverlayModel,
             animationsEnabled: true,
+            onShelfSelectionChange: { [weak window] in window?.setShelfSelected($0) },
+            onMediaAvailabilityChange: { [weak self] in self?.canShowMediaStatus = $0 },
             onClosedHeightChange: { [weak self] height in
                 guard self?.environment.lockScreenOverlayModel.state == .music else { return }
                 self?.currentClosedHeight = height
@@ -666,52 +779,13 @@ final class SkyLightOverlayController {
         CGSize(width: 456, height: 280)
     }
 
-    private func lockScreenPlayerYPosition(for screen: NSScreen) -> CGFloat {
-        min(max(screen.frame.height * 0.68, 500), screen.frame.height - 130)
-    }
-
-    private func lockScreenArtworkSize(for screen: NSScreen) -> CGFloat {
-        let playerTop = lockScreenPlayerYPosition(for: screen) - 77
-        let clockSafeArea = max(150, screen.frame.height * 0.25)
-        let availableHeight = max(playerTop - clockSafeArea - 18, 220)
-        let sizeForScreen = min(screen.frame.width * 0.34, screen.frame.height * 0.42)
-        return min(sizeForScreen, availableHeight, 540)
-    }
-
     private func lockScreenWindowFrame(for screen: NSScreen) -> NSRect {
-        let positioningFrame = stableUnlockedFrame(for: screen)
-        let playerYPosition = lockScreenPlayerYPosition(for: screen)
-        let artworkSize = lockScreenArtworkSize(for: screen)
-        let expandedPlayerShift: CGFloat = 18
-        let expandedArtworkGrowth: CGFloat = 18
-        let playerScale: CGFloat = 1.10
-        let playerWidth: CGFloat = 339 * playerScale
-        let playerHeight: CGFloat = 154 * playerScale
-        let configuredIslandWidth = min(
-            max(CGFloat(environment.settingsManager.islandWidth), 280),
-            360
-        )
-        let lockedIslandWidth = configuredIslandWidth * 1.10 + 16
-        let lowerPlayerOffset = playerHeight * 0.10
-        let displayedArtworkSize = (artworkSize + expandedArtworkGrowth) * 1.05
-        let expandedCompositionOffset = displayedArtworkSize * 0.10
-        let maximumPlayerYPosition = playerYPosition + lowerPlayerOffset +
-            expandedCompositionOffset + expandedPlayerShift
-        let verticalPadding: CGFloat = 32
-        let requiredHeight = maximumPlayerYPosition + playerHeight / 2 + verticalPadding
-        let height = min(screen.frame.height, max(280, requiredHeight))
-        let width = max(
-            displayedArtworkSize + 48,
-            playerWidth + 32,
-            islandWindowSize.width,
-            lockedIslandWidth
-        )
-
+        let layout = LockScreenPlayerLayout(screenSize: screen.frame.size)
         let frame = NSRect(
-            x: positioningFrame.midX - width / 2,
-            y: positioningFrame.maxY - height,
-            width: width,
-            height: height
+            x: screen.frame.midX - layout.panelSize.width / 2,
+            y: screen.frame.maxY - layout.topInset - layout.panelSize.height,
+            width: layout.panelSize.width,
+            height: layout.panelSize.height
         )
         return alignedToBackingPixelGrid(frame, scale: screen.backingScaleFactor)
     }
@@ -723,8 +797,13 @@ final class SkyLightOverlayController {
 
     private func islandWindowFrame(for screen: NSScreen, size: CGSize) -> NSRect {
         let positioningFrame = stableUnlockedFrame(for: screen)
+        let center = DisplayPlacement.centerX(
+            in: positioningFrame, panelWidth: size.width,
+            hasCutout: screen.safeAreaInsets.top > 0,
+            position: environment.settingsManager.displayPosition
+        )
         let frame = NSRect(
-            x: positioningFrame.midX - size.width / 2,
+            x: center - size.width / 2,
             y: positioningFrame.maxY - size.height,
             width: size.width,
             height: size.height
@@ -781,6 +860,10 @@ final class SkyLightOverlayController {
 
         guard !screens.isEmpty else { return nil }
 
+        let pinned = environment.settingsManager.pinnedDisplayID
+        if !pinned.isEmpty, let match = screens.first(where: { DisplayPlacement.identifier(for: $0) == pinned }) {
+            return match
+        }
         switch environment.settingsManager.displayTarget {
         case .main:
             return NSScreen.main

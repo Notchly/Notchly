@@ -30,8 +30,7 @@ struct MusicWaveformView: View {
 
             if let skipIndicator {
                 Image(systemName: skipIndicator)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.headline)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
         }

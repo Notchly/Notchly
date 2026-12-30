@@ -22,40 +22,11 @@ final class ClaudeHookIntegrationManager: ObservableObject {
     }
 
     var configPreview: String {
-        """
-        {
-          "hooks": {
-            "PermissionRequest": [{
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(approvalHookCommand))" }]
-            }],
-            "Notification": [{
-              "matcher": "permission_prompt",
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(approvalHookCommand))" }]
-            }, {
-              "matcher": "idle_prompt",
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(waitingHookCommand))" }]
-            }],
-            "Stop": [{
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(completedHookCommand))" }]
-            }],
-            "StopFailure": [{
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(failedHookCommand))" }]
-            }],
-            "PreToolUse": [{
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(approvedHookCommand))" }]
-            }],
-            "PostToolUse": [{
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(approvedHookCommand))" }]
-            }],
-            "UserPromptSubmit": [{
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(approvedHookCommand))" }]
-            }],
-            "SessionEnd": [{
-              "hooks": [{ "type": "command", "command": "\(jsonPreviewCommand(approvedHookCommand))" }]
-            }]
-          }
-        }
-        """
+        guard let config = try? updatedConfig([:]),
+              let data = try? JSONSerialization.data(
+                withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+              ) else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     func refreshStatus() {
@@ -93,7 +64,16 @@ final class ClaudeHookIntegrationManager: ObservableObject {
             withIntermediateDirectories: true
         )
 
-        var config = try loadConfig()
+        let config = try updatedConfig(loadConfig())
+        let data = try JSONSerialization.data(
+            withJSONObject: config,
+            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        )
+        try data.write(to: claudeConfigURL, options: .atomic)
+    }
+
+    func updatedConfig(_ original: [String: Any]) throws -> [String: Any] {
+        var config = original
         var hooks = try hooksObject(from: config)
         hooks = try removingManagedHandlers(from: hooks)
 
@@ -114,16 +94,14 @@ final class ClaudeHookIntegrationManager: ObservableObject {
         try appendHandler(eventName: "StopFailure", command: failedHookCommand, to: &hooks)
         try appendHandler(eventName: "PreToolUse", command: approvedHookCommand, to: &hooks)
         try appendHandler(eventName: "PostToolUse", command: approvedHookCommand, to: &hooks)
+        try appendHandler(eventName: "PostToolUseFailure", command: approvedHookCommand, to: &hooks)
         try appendHandler(eventName: "PermissionDenied", command: approvedHookCommand, to: &hooks)
         try appendHandler(eventName: "UserPromptSubmit", command: approvedHookCommand, to: &hooks)
+        try appendHandler(eventName: "Interrupt", command: approvedHookCommand, to: &hooks)
         try appendHandler(eventName: "SessionEnd", command: approvedHookCommand, to: &hooks)
 
         config["hooks"] = hooks
-        let data = try JSONSerialization.data(
-            withJSONObject: config,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        )
-        try data.write(to: claudeConfigURL, options: .atomic)
+        return config
     }
 
     private func loadConfig() throws -> [String: Any] {
@@ -151,6 +129,7 @@ final class ClaudeHookIntegrationManager: ObservableObject {
 
     private func removingManagedHandlers(from hooks: [String: Any]) throws -> [String: Any] {
         var updatedHooks = hooks
+        let managed = [completedHookCommand, failedHookCommand, approvalHookCommand, waitingHookCommand, approvedHookCommand]
 
         for (eventName, value) in hooks {
             guard let groups = value as? [[String: Any]] else {
@@ -164,9 +143,10 @@ final class ClaudeHookIntegrationManager: ObservableObject {
 
                 let keptHandlers = handlers.filter { handler in
                     guard let command = handler["command"] as? String else { return true }
-                    return !command.contains(hookScriptURL.path)
+                    return !managed.contains(command)
                 }
 
+                guard handlers.count != keptHandlers.count else { return group }
                 guard !keptHandlers.isEmpty else { return nil }
                 var updatedGroup = group
                 updatedGroup["hooks"] = keptHandlers
@@ -209,6 +189,7 @@ final class ClaudeHookIntegrationManager: ObservableObject {
 
     private func isHookInstalled() -> Bool {
         guard fileManager.isExecutableFile(atPath: hookScriptURL.path),
+              (try? String(contentsOf: hookScriptURL, encoding: .utf8)) == hookScript,
               let data = try? Data(contentsOf: claudeConfigURL),
               let object = try? JSONSerialization.jsonObject(with: data),
               let config = object as? [String: Any],
@@ -223,8 +204,10 @@ final class ClaudeHookIntegrationManager: ObservableObject {
             containsHandler(in: hooks, eventName: "StopFailure", command: failedHookCommand) &&
             containsHandler(in: hooks, eventName: "PreToolUse", command: approvedHookCommand) &&
             containsHandler(in: hooks, eventName: "PostToolUse", command: approvedHookCommand) &&
+            containsHandler(in: hooks, eventName: "PostToolUseFailure", command: approvedHookCommand) &&
             containsHandler(in: hooks, eventName: "PermissionDenied", command: approvedHookCommand) &&
             containsHandler(in: hooks, eventName: "UserPromptSubmit", command: approvedHookCommand) &&
+            containsHandler(in: hooks, eventName: "Interrupt", command: approvedHookCommand) &&
             containsHandler(in: hooks, eventName: "SessionEnd", command: approvedHookCommand)
     }
 
@@ -268,57 +251,7 @@ final class ClaudeHookIntegrationManager: ObservableObject {
         "\"\(hookScriptURL.path)\" approved"
     }
 
-    private func jsonPreviewCommand(_ command: String) -> String {
-        command.replacingOccurrences(of: "\"", with: "\\\"")
-    }
-
-    private var hookScript: String {
-        """
-#!/bin/sh
-set -eu
-
-event_type="${1:-completed}"
-events_dir="$HOME/Library/Application Support/Notchly"
-events_file="$events_dir/agent-events.jsonl"
-
-mkdir -p "$events_dir"
-
-case "$event_type" in
-  completed|stop)
-    type="completed"
-    title="Task completed"
-    message="Claude Code finished"
-    ;;
-  failed|stop_failure)
-    type="failed"
-    title="Task failed"
-    message="Claude Code failed"
-    ;;
-  approval|notification|permission_prompt)
-    type="access_request"
-    title="Need approval"
-    message="Claude Code terminal session needs approval"
-    ;;
-  waiting|idle_prompt)
-    type="waiting"
-    title="Waiting for input"
-    message="Claude Code terminal session is waiting"
-    ;;
-  approved|clear|pre_tool_use|post_tool_use|permission_denied|user_prompt_submit|session_end)
-    type="clear"
-    title=""
-    message=""
-    ;;
-  *)
-    type="completed"
-    title="Task completed"
-    message="Claude Code finished"
-    ;;
-esac
-
-printf '{"source":"claude","type":"%s","title":"%s","message":"%s","ttl":3}\\n' "$type" "$title" "$message" >> "$events_file"
-"""
-    }
+    private var hookScript: String { AgentSessionHook.claude.script }
 
     private var claudeConfigDirectoryURL: URL {
         fileManager.homeDirectoryForCurrentUser

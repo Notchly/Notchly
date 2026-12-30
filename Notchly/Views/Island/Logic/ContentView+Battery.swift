@@ -19,16 +19,8 @@ extension ContentView {
         .animation(animation, value: usesIdleNotchSize)
     }
 
-    var islandContainer: some View {
-        let containerSize = usesIdleNotchSize ? idleNotchSize : layout.islandSize
-        let compactContentSize = usesIdleNotchSize ? idleNotchSize : layout.closedSize
-
-        return IslandContainerView(
-            size: containerSize,
-            cornerRadius: layout.cornerRadius,
-            spacing: layout.spacing,
-            shadowOpacity: status == .opened || status == .popping ? 0.2 : 0
-        ) {
+    var batteryContent: some View {
+        ZStack(alignment: .top) {
             if status == .closed {
                 CompactBatteryView(
                     batteryLevel: batteryManager.batteryLevel,
@@ -39,7 +31,7 @@ extension ContentView {
                     hoverOffsetY: hoverOffsetY
                 )
                 .allowsHitTesting(false)
-                .transition(.opacity)
+                .transition(compactTransition)
                 .zIndex(1)
             }
 
@@ -47,6 +39,7 @@ extension ContentView {
                 ChargingPopView(
                     batteryLevel: batteryManager.batteryLevel,
                     symbolName: batterySymbolName,
+                    showsLabel: (currentScreen?.safeAreaInsets.top ?? 0) == 0,
                     size: layout.chargingSize
                 )
                 .offset(y: 1)
@@ -57,37 +50,31 @@ extension ContentView {
                 ))
                 .zIndex(2)
             }
-
-            if status == .opened {
-                ExpandedBatteryView(
-                    batteryLevel: batteryManager.batteryLevel,
-                    isCharging: batteryManager.isCharging,
-                    symbolName: batterySymbolName,
-                    progressColor: progressColor,
-                    stateText: stateText,
-                    size: layout.openedSize
-                )
-                .offset(y: 20)
-                .allowsHitTesting(false)
-                .transition(
-                    .scale(scale: 0.9)
-                        .combined(with: .opacity)
-                        .combined(with: .offset(y: -20))
-                )
-                .zIndex(3)
-            }
         }
-        .animation(.smooth(duration: 0.22, extraBounce: 0), value: isHovered)
-        .animation(animation, value: usesIdleNotchSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .contentShape(Rectangle())
         .onTapGesture {
             guard settingsManager.showBattery else { return }
-
-            autoExpandMusicTask?.cancel()
-
-            withAnimation(animation) {
-                status = (status == .opened) ? .closed : .opened
+            if status == .opened {
+                closeIfOpened()
+            } else {
+                autoExpandMusicTask?.cancel()
+                withAnimation(animation) { status = .opened }
             }
         }
+    }
+
+    var expandedBatteryContent: some View {
+        ExpandedBatteryView(
+            batteryLevel: batteryManager.batteryLevel,
+            isCharging: batteryManager.isCharging,
+            symbolName: batterySymbolName,
+            progressColor: progressColor,
+            stateText: stateText,
+            size: layout.openedSize
+        )
+        .offset(y: 20)
+        .allowsHitTesting(false)
     }
 
     func handleBatteryVisibilityChange(_ isEnabled: Bool) {
@@ -126,11 +113,8 @@ extension ContentView {
             volumeReturnStatus = .closed
         }
 
-        if agentMusicReturnStatus == .opened || agentMusicReturnStatus == .musicPreview {
-            agentMusicReturnStatus = .closed
-        }
-
         if !isEnabled {
+            agentPresentation?.restoreControls = false
             musicStartWidthTask?.cancel()
             musicStartWidthTask = nil
             musicStartUsesIdleWidth = false
@@ -157,55 +141,38 @@ extension ContentView {
         handleMusicAutoExpand(isPlaying: true)
     }
 
-    func handleChargingChange(_ newValue: Bool) {
-        guard !isAgentAlertBlockingOtherEvents else {
-            showChargingPop = false
-            return
-        }
-        guard settingsManager.showBattery else {
-            showChargingPop = false
-            return
-        }
-        guard dynamicManager.currentModule == .battery else { return }
-        guard hasFinishedInitialAppear else { return }
-        guard status == .closed else { return }
-
-        if newValue {
-            status = .popping
-
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
-                showChargingPop = true
-            }
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                guard !isAgentAlertBlockingOtherEvents else { return }
-                guard settingsManager.showBattery else { return }
-                guard status != .opened else { return }
-
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
-                    showChargingPop = false
-                }
-
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                    guard !isAgentAlertBlockingOtherEvents else { return }
-                    guard settingsManager.showBattery else { return }
-                    withAnimation(animation) {
-                        status = .closed
-                    }
-                }
-            }
-        } else {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+    func handleChargingChange(_ isCharging: Bool) {
+        if !isCharging {
+            guard status == .popping else { return }
+            withAnimation(animation) {
                 showChargingPop = false
+                status = .closed
             }
+            return
+        }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                guard !isAgentAlertBlockingOtherEvents else { return }
-                guard settingsManager.showBattery else { return }
-                withAnimation(animation) {
-                    status = .closed
-                }
-            }
+        guard hasFinishedInitialAppear, !isAgentAlertBlockingOtherEvents,
+              lockScreenOverlayModel.state == .music, settingsManager.showBattery,
+              dynamicManager.currentModule == .battery, status == .closed else { return }
+
+        status = .popping
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+            showChargingPop = true
+        }
+    }
+
+    func dismissChargingPop() async {
+        guard status == .popping else { return }
+        try? await Task.sleep(for: .milliseconds(1800))
+        guard !Task.isCancelled, status == .popping else { return }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
+            showChargingPop = false
+        }
+
+        try? await Task.sleep(for: .milliseconds(180))
+        guard !Task.isCancelled, status == .popping else { return }
+        withAnimation(animation) {
+            status = .closed
         }
     }
 }

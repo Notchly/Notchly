@@ -4,8 +4,20 @@ cd "${0:A:h:h}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 swiftc -module-cache-path "$work/cache" -default-isolation MainActor \
-  Notchly/Managers/{PlaybackCommand,AgentEventManager,AgentHookInstallState,CodexHookIntegrationManager,SettingsManager}.swift \
-  Notchly/Managers/WallpaperSnapshot.swift Notchly/Models/{CodexSessions,LockScreenOverlayState}.swift \
-  Notchly/Views/Island/LockScreenArtworkBackdrop.swift Tests/ArtworkBackdropTests.swift \
-  Tests/WallpaperSnapshotTests.swift Tests/Regression.swift -o "$work/regression"
+  Notchly/Managers/{PlaybackCommand,SpotifyArtwork,AgentEventManager,AgentHookInstallState,SettingsManager}.swift \
+  Notchly/Managers/{Codex,Claude,Cursor}HookIntegrationManager.swift \
+  Notchly/Managers/{BatteryManager,NetworkStatusManager,ManualSystemControlMonitor,WallpaperSnapshot,TemporaryWallpaper}.swift \
+  Notchly/Managers/GrokBotNotificationMonitor.swift Notchly/Helpers/isScreenLocked.swift \
+  Notchly/Models/{AgentPresentation,CodexSessions,CodexIndicatorPosition,IslandStatus,LockScreenOverlayState,TrackArtworkState}.swift \
+  Notchly/Helpers/NSImage+AverageColor.swift Notchly/Views/Island/LockScreenArtworkBackdrop.swift \
+  Notchly/Views/Island/{IslandContainerView,IslandBackgroundView,IslandMaskView,IslandToolBar,TimerPanel}.swift \
+  Notchly/Managers/{FocusTimerManager,AgendaManager,AgentSessionHook,FileShelf,ClipboardHistory}.swift \
+  Notchly/Models/{FocusTimer,AgendaItem,AgentDashboard,SpotifyLibraryAPI,IslandLayout,TrackSwipe}.swift \
+  Notchly/Helpers/DisplayPlacement.swift \
+  Notchly/App/CodexIndicatorController.swift Notchly/Views/Island/Agent/CodexRunningView.swift \
+  Notchly/Views/Shared/{IslandControlButtonStyle,ShelfMotion}.swift \
+  Notchly/Views/Island/{FileShelfPanel,FileShelfIslandPanel,ShelfFilePreview,ClipboardEntryLabel}.swift \
+  Notchly/Views/Island/{ClipboardHistoryList,ClipboardPopupView}.swift \
+  Notchly/App/{ClipboardPopupController,IslandKeyControls}.swift Notchly/Helpers/{ClipboardCaret,ClipboardPaste}.swift \
+  Tests/*.swift -o "$work/regression"
 "$work/regression"

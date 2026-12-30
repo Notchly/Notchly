@@ -10,6 +10,7 @@ import AppKit
 
 struct CompactMusicView: View {
     let artwork: NSImage?
+    let trackLabel: String?
     let waveformColor: Color
     let isPlaying: Bool
     let size: CGSize
@@ -27,12 +28,20 @@ struct CompactMusicView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 } else {
                     Image(systemName: "music.note")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(.title3)
+                        .frame(width: 22, height: 22)
                 }
             }
 
-            Spacer()
+            if let trackLabel {
+                Text(trackLabel)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity)
+            } else {
+                Spacer()
+            }
 
             MusicWaveformView(
                 isPlaying: isPlaying,

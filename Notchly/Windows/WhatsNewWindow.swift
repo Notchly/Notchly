@@ -62,16 +62,18 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        if let window {
-            activateApp()
-            window.makeKeyAndOrderFront(nil)
-            window.orderFrontRegardless()
-            return
-        }
+        let window = window ?? makeWindow()
+        self.window = window
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
 
+    private func makeWindow() -> NSWindow {
+        let initialSize = NSSize(width: 560, height: 600)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 500),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            contentRect: NSRect(origin: .zero, size: initialSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -81,24 +83,13 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
         }
 
         window.delegate = self
-        window.center()
+        window.tabbingMode = .disallowed
         window.title = "What's New in Notchly"
         window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.toolbar = nil
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = true
-        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        window.standardWindowButton(.zoomButton)?.isHidden = true
-        window.contentView = NSHostingView(rootView: rootView)
-
-        self.window = window
-
-        activateApp()
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
+        window.contentViewController = NSHostingController(rootView: rootView)
+        window.setContentSize(initialSize)
+        window.center()
+        return window
     }
 
 #if DEBUG
@@ -113,16 +104,12 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
         window = nil
 
         let hasOtherVisibleWindow = NSApp.windows.contains { candidate in
-            candidate !== closingWindow && candidate.isVisible && candidate.level == .normal
+            candidate !== closingWindow && candidate.level == .normal &&
+                (candidate.isVisible || candidate.isMiniaturized)
         }
 
         if !hasOtherVisibleWindow {
             NSApp.setActivationPolicy(.accessory)
         }
-    }
-
-    private func activateApp() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
     }
 }

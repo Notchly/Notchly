@@ -12,7 +12,6 @@ import CoreGraphics
 import Darwin
 import IOKit
 import IOKit.graphics
-import notify
 import ObjectiveC.runtime
 import Sparkle
 
@@ -21,6 +20,8 @@ private func CGDisplayIOServicePort(_ display: CGDirectDisplayID) -> io_service_
 
 private typealias DisplayServicesGetBrightnessFunction =
     @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+private typealias DisplayServicesSetBrightnessFunction =
+    @convention(c) (CGDirectDisplayID, Float) -> Int32
 
 @MainActor
 final class AppEnvironment {
@@ -29,6 +30,9 @@ final class AppEnvironment {
     lazy var musicManager = MusicManager(settingsManager: settingsManager)
     let settingsManager = SettingsManager()
     let focusManager = FocusManager()
+    let timerManager = FocusTimerManager()
+    let agendaManager = AgendaManager()
+    let fileShelf = FileShelf()
     let brightnessManager = BrightnessManager()
     let networkStatusManager = NetworkStatusManager()
     lazy var agentEventManager = AgentEventManager(settingsManager: settingsManager)
@@ -46,7 +50,7 @@ final class AppEnvironment {
         userDriverDelegate: updaterUserDriverDelegate
     )
 
-    lazy var batteryManager = BatteryManager(musicManager: musicManager)
+    lazy var batteryManager = BatteryManager()
 
     lazy var dynamicManager = DynamicManager(
         batteryManager: batteryManager,
@@ -100,7 +104,16 @@ final class BrightnessManager: ObservableObject {
     private var handledBrightnessInputGeneration = 0
     private var cachedDisplayIDs: [CGDirectDisplayID] = []
     private var displayListRefreshTime: TimeInterval = 0
-    private let displayServicesGetBrightness = BrightnessManager.loadDisplayServicesGetBrightness()
+    private static let displayServices = dlopen(
+        "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
+        RTLD_LAZY
+    )
+    private let displayServicesGetBrightness = BrightnessManager.displayServices
+        .flatMap { dlsym($0, "DisplayServicesGetBrightness") }
+        .map { unsafeBitCast($0, to: DisplayServicesGetBrightnessFunction.self) }
+    private let displayServicesSetBrightness = BrightnessManager.displayServices
+        .flatMap { dlsym($0, "DisplayServicesSetBrightness") }
+        .map { unsafeBitCast($0, to: DisplayServicesSetBrightnessFunction.self) }
 
     func start() {
         guard manualInputObserver == nil else { return }
@@ -131,6 +144,27 @@ final class BrightnessManager: ObservableObject {
         }
         refreshTask?.cancel()
         refreshTask = nil
+    }
+
+    func handleBrightnessKey(_ key: Int, step: Float) -> Bool {
+        // Leave external, sleeping and unsupported displays to macOS.
+        guard key == 2 || key == 3, step > 0, step <= 1,
+              let displayServicesSetBrightness,
+              let displayID = activeDisplayIDs().first(where: {
+                  CGDisplayIsBuiltin($0) != 0 && CGDisplayIsActive($0) != 0 && CGDisplayIsAsleep($0) == 0
+              }),
+              let current = readDisplayServicesBrightness(for: displayID) else { return false }
+
+        let next = min(max(Float(current) + (key == 2 ? step : -step), 0), 1)
+        guard displayServicesSetBrightness(displayID, next) == 0 else { return false }
+
+        // Intercepted presses do not reach the passive monitor. Show feedback even at the limits.
+        refreshTask?.cancel()
+        refreshTask = nil
+        if brightnessLevel != Double(next) { brightnessLevel = Double(next) }
+        lastPublishedLevel = brightnessLevel
+        brightnessEventID += 1
+        return true
     }
 
     private func scheduleManualBrightnessRefresh() {
@@ -230,7 +264,7 @@ final class BrightnessManager: ObservableObject {
 
         var value: Float = 0
         let result = displayServicesGetBrightness(displayID, &value)
-        guard result == 0 else { return nil }
+        guard result == 0, value.isFinite else { return nil }
 
         return clampedBrightness(value)
     }
@@ -247,27 +281,12 @@ final class BrightnessManager: ObservableObject {
             &value
         )
 
-        guard result == kIOReturnSuccess else { return nil }
+        guard result == kIOReturnSuccess, value.isFinite else { return nil }
         return clampedBrightness(value)
     }
 
     private func clampedBrightness(_ value: Float) -> Double {
         min(max(Double(value), 0), 1)
-    }
-
-    private static func loadDisplayServicesGetBrightness() -> DisplayServicesGetBrightnessFunction? {
-        guard let handle = dlopen(
-            "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
-            RTLD_LAZY
-        ) else {
-            return nil
-        }
-
-        guard let symbol = dlsym(handle, "DisplayServicesGetBrightness") else {
-            return nil
-        }
-
-        return unsafeBitCast(symbol, to: DisplayServicesGetBrightnessFunction.self)
     }
 }
 
@@ -278,38 +297,21 @@ final class FocusManager: ObservableObject {
     @Published private(set) var focusEventID = 0
     @Published private(set) var focusEventIsActive = false
 
-    private let distributedFocusNotificationNames = [
-        "_NSDoNotDisturbEnabledNotification",
-        "_NSDoNotDisturbDisabledNotification",
-        "com.apple.notificationcenterui.dndprefs_changed",
-        "com.apple.ncprefs.settings.changed",
-        "com.apple.ncprefs.settings.accountschanged",
-        "com.apple.focus.statusChanged",
-        "com.apple.donotdisturb.statusChanged",
-        "com.apple.menuextra.focusmode",
-        "com.apple.controlcenter.focusmodes"
+    // Generic "settings changed" notifications contain no new Focus state.
+    // Replaying the last service value after those events can undo a newer toggle.
+    private let distributedFocusNotifications = [
+        "_NSDoNotDisturbEnabledNotification": true,
+        "_NSDoNotDisturbDisabledNotification": false
     ]
-
-    private let darwinFocusNotificationNames = [
-        "com.apple.notificationcenter.dnd.state.changed",
-        "com.apple.focus.assertion.state.changed",
-        "com.apple.focus.status.changed"
-    ]
-
     private var distributedObservers: [FocusDistributedNotificationRelay] = []
-    private var darwinNotifyTokens: [Int32] = []
 
     private var dndStateService: AnyObject?
     private var dndStateListener: DNDStateUpdateListener?
     private var dndStateServiceClass: AnyClass?
 
-    private var refreshTask: Task<Void, Never>?
-
     private var isRunning = false
     private var isFocusActive = false
     private var lastPublishedEvent: (isActive: Bool, timestamp: TimeInterval)?
-    private var lastKnownQueriedState: Bool?
-    private var lastRefreshRequestTime: TimeInterval = 0
 
     func start() {
         guard !isRunning else { return }
@@ -318,23 +320,16 @@ final class FocusManager: ObservableObject {
 
         installDNDStateServiceListener()
         installDistributedNotificationObservers()
-        installDarwinNotificationObservers()
     }
 
     func stop() {
         isRunning = false
-
-        refreshTask?.cancel()
-        refreshTask = nil
 
         removeDNDStateServiceListener()
 
         let distributedCenter = DistributedNotificationCenter.default()
         distributedObservers.forEach { distributedCenter.removeObserver($0) }
         distributedObservers.removeAll()
-
-        darwinNotifyTokens.forEach { notify_cancel($0) }
-        darwinNotifyTokens.removeAll()
     }
 
     // MARK: - Notification observers
@@ -342,10 +337,10 @@ final class FocusManager: ObservableObject {
     private func installDistributedNotificationObservers() {
         let center = DistributedNotificationCenter.default()
 
-        distributedObservers = distributedFocusNotificationNames.map { name in
-            let relay = FocusDistributedNotificationRelay(name: name) { [weak self] name in
+        distributedObservers = distributedFocusNotifications.map { name, active in
+            let relay = FocusDistributedNotificationRelay { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.handleFocusNotification(named: name)
+                    self?.setFocusState(active, forcePublish: true)
                 }
             }
 
@@ -361,112 +356,10 @@ final class FocusManager: ObservableObject {
         }
     }
 
-    private func installDarwinNotificationObservers() {
-        for name in darwinFocusNotificationNames {
-            var token: Int32 = 0
-
-            let status = notify_register_dispatch(
-                name,
-                &token,
-                DispatchQueue.main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.handleFocusNotification(named: name)
-                }
-            }
-
-            if status == NOTIFY_STATUS_OK {
-                darwinNotifyTokens.append(token)
-            }
-        }
-    }
-
-    private func handleFocusNotification(named name: String) {
-        guard isRunning else { return }
-
-        switch name {
-        case "_NSDoNotDisturbEnabledNotification":
-            refreshTask?.cancel()
-            refreshTask = nil
-            setFocusState(true, announceChanges: true, forcePublish: true)
-
-        case "_NSDoNotDisturbDisabledNotification":
-            refreshTask?.cancel()
-            refreshTask = nil
-            setFocusState(false, announceChanges: true, forcePublish: true)
-
-        default:
-            requestFocusStateRefresh()
-        }
-    }
-
-    private func requestFocusStateRefresh() {
-        let now = Date.timeIntervalSinceReferenceDate
-
-        if refreshTask != nil && now - lastRefreshRequestTime < 0.15 {
-            return
-        }
-
-        lastRefreshRequestTime = now
-        scheduleFocusRefreshBurst()
-    }
-
-    private func scheduleFocusRefreshBurst() {
-        refreshTask?.cancel()
-
-        let delays: [Duration] = [.milliseconds(80), .milliseconds(220), .milliseconds(520)]
-
-        refreshTask = Task { [weak self] in
-            for delay in delays {
-                try? await Task.sleep(for: delay)
-                guard !Task.isCancelled else { return }
-
-                await MainActor.run { [weak self] in
-                    _ = self?.refreshFocusState(announceChanges: true)
-                }
-            }
-
-            await MainActor.run { [weak self] in
-                self?.refreshTask = nil
-            }
-        }
-    }
-
-    // MARK: - State
-
-    @discardableResult
-    private func refreshFocusState(announceChanges: Bool) -> Bool {
-        guard isRunning else { return false }
-
-        if let lastKnownQueriedState {
-            return setFocusState(lastKnownQueriedState, announceChanges: announceChanges)
-        }
-
-        return false
-    }
-
-    @discardableResult
-    private func setFocusState(
-        _ isActive: Bool,
-        announceChanges: Bool,
-        forcePublish: Bool = false
-    ) -> Bool {
-        let didChange = isFocusActive != isActive
-
-        if didChange {
-            isFocusActive = isActive
-        }
-
-        if announceChanges && (didChange || forcePublish) {
-            publishFocusEvent(isActive)
-        }
-
-        return didChange
-    }
-
-    private func publishFocusEvent(_ isActive: Bool) {
-        let now = Date.timeIntervalSinceReferenceDate
-
+    private func setFocusState(_ isActive: Bool, forcePublish: Bool = false) {
+        guard isRunning, forcePublish || isFocusActive != isActive else { return }
+        isFocusActive = isActive
+        let now = ProcessInfo.processInfo.systemUptime
         if let lastPublishedEvent,
            lastPublishedEvent.isActive == isActive,
            now - lastPublishedEvent.timestamp < 0.35 {
@@ -500,13 +393,7 @@ final class FocusManager: ObservableObject {
             clientIdentifier: dndClientIdentifier
         ) { [weak self] isActive in
             Task { @MainActor [weak self] in
-                guard let self, self.isRunning else { return }
-
-                self.refreshTask?.cancel()
-                self.refreshTask = nil
-
-                self.lastKnownQueriedState = isActive
-                self.setFocusState(isActive, announceChanges: true)
+                self?.setFocusState(isActive)
             }
         }
 
@@ -551,7 +438,7 @@ final class FocusManager: ObservableObject {
             return nil
         }
 
-        guard let implementation = class_getMethodImplementation(serviceClass, selector) else {
+        guard let method = class_getInstanceMethod(serviceClass, selector) else {
             return nil
         }
 
@@ -561,7 +448,7 @@ final class FocusManager: ObservableObject {
             NSString
         ) -> AnyObject?
 
-        let initialize = unsafeBitCast(implementation, to: InitFunction.self)
+        let initialize = unsafeBitCast(method_getImplementation(method), to: InitFunction.self)
 
         return initialize(instance, selector, dndClientIdentifier as NSString)
     }
@@ -574,7 +461,7 @@ final class FocusManager: ObservableObject {
     ) -> Bool {
         let selector = NSSelectorFromString("addStateUpdateListener:error:")
 
-        guard let implementation = class_getMethodImplementation(serviceClass, selector) else {
+        guard let method = class_getInstanceMethod(serviceClass, selector) else {
             return false
         }
 
@@ -585,7 +472,7 @@ final class FocusManager: ObservableObject {
             AutoreleasingUnsafeMutablePointer<NSError?>?
         ) -> Bool
 
-        let add = unsafeBitCast(implementation, to: AddFunction.self)
+        let add = unsafeBitCast(method_getImplementation(method), to: AddFunction.self)
 
         return add(service, selector, listener, error)
     }
@@ -598,7 +485,7 @@ final class FocusManager: ObservableObject {
     ) -> Bool {
         let selector = NSSelectorFromString("removeStateUpdateListener:error:")
 
-        guard let implementation = class_getMethodImplementation(serviceClass, selector) else {
+        guard let method = class_getInstanceMethod(serviceClass, selector) else {
             return false
         }
 
@@ -609,35 +496,34 @@ final class FocusManager: ObservableObject {
             AutoreleasingUnsafeMutablePointer<NSError?>?
         ) -> Bool
 
-        let remove = unsafeBitCast(implementation, to: RemoveFunction.self)
+        let remove = unsafeBitCast(method_getImplementation(method), to: RemoveFunction.self)
 
         return remove(service, selector, listener, error)
     }
 
 }
 
-private final class FocusDistributedNotificationRelay: NSObject {
-    private let name: String
-    private let handler: (String) -> Void
+nonisolated private final class FocusDistributedNotificationRelay: NSObject {
+    private let handler: @Sendable () -> Void
 
-    init(name: String, handler: @escaping (String) -> Void) {
-        self.name = name
+    init(handler: @escaping @Sendable () -> Void) {
         self.handler = handler
         super.init()
     }
 
     @objc func receive(_ notification: Notification) {
-        handler(name)
+        handler()
     }
 }
 
 // MARK: - DND State Update Listener
 
-private final class DNDStateUpdateListener: NSObject {
+// The system service can call this delegate on a background queue.
+nonisolated private final class DNDStateUpdateListener: NSObject {
     private let identifier: String
-    private let onUpdate: (Bool) -> Void
+    private let onUpdate: @Sendable (Bool) -> Void
 
-    init(clientIdentifier: String, onUpdate: @escaping (Bool) -> Void) {
+    init(clientIdentifier: String, onUpdate: @escaping @Sendable (Bool) -> Void) {
         self.identifier = clientIdentifier
         self.onUpdate = onUpdate
         super.init()
@@ -699,7 +585,7 @@ private final class DNDStateUpdateListener: NSObject {
         ]
 
         for key in boolKeys {
-            if let boolValue = object.boolValue(forSelectorName: key) ?? object.safeBoolValue(forKey: key) {
+            if let boolValue = (object.safeObjectValue(forKey: key) as? NSNumber)?.boolValue {
                 return boolValue
             }
         }
@@ -712,7 +598,7 @@ private final class DNDStateUpdateListener: NSObject {
         ]
 
         for key in objectKeys {
-            guard let value = object.objectValue(forSelectorName: key) ?? object.safeObjectValue(forKey: key) else {
+            guard let value = object.safeObjectValue(forKey: key) else {
                 continue
             }
 
@@ -730,41 +616,7 @@ private final class DNDStateUpdateListener: NSObject {
 // MARK: - Objective-C Runtime Access
 
 private extension NSObject {
-    func objectValue(forSelectorName selectorName: String) -> AnyObject? {
-        let selector = NSSelectorFromString(selectorName)
-        guard responds(to: selector) else { return nil }
-        guard let implementation = class_getMethodImplementation(type(of: self), selector) else { return nil }
-
-        typealias ObjectGetter = @convention(c) (AnyObject, Selector) -> AnyObject?
-        let getter = unsafeBitCast(implementation, to: ObjectGetter.self)
-
-        return getter(self, selector)
-    }
-
-    func boolValue(forSelectorName selectorName: String) -> Bool? {
-        let selector = NSSelectorFromString(selectorName)
-        guard responds(to: selector) else { return nil }
-        guard let implementation = class_getMethodImplementation(type(of: self), selector) else { return nil }
-
-        typealias BoolGetter = @convention(c) (AnyObject, Selector) -> Bool
-        let getter = unsafeBitCast(implementation, to: BoolGetter.self)
-
-        return getter(self, selector)
-    }
-
-    func safeObjectValue(forKey key: String) -> AnyObject? {
+    nonisolated func safeObjectValue(forKey key: String) -> AnyObject? {
         ObjCRuntimeSafety.value(forKey: key, from: self) as AnyObject?
-    }
-
-    func safeBoolValue(forKey key: String) -> Bool? {
-        if let boolValue = ObjCRuntimeSafety.value(forKey: key, from: self) as? Bool {
-            return boolValue
-        }
-
-        if let numberValue = ObjCRuntimeSafety.value(forKey: key, from: self) as? NSNumber {
-            return numberValue.boolValue
-        }
-
-        return nil
     }
 }

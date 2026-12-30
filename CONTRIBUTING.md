@@ -7,11 +7,10 @@ Thanks for wanting to improve Notchly. The project is intentionally small, but i
 1. Open `Notchly.xcodeproj`.
 2. Let Xcode resolve packages.
 3. Build the `Notchly` scheme.
-4. Run SwiftLint if you have it installed:
+4. Run `Tests/run.zsh` from the repository root. It compiles the regression suite in a temporary directory, including tests for playback, Spotify requests, timers, meeting links, file drops, display placement, system status, wallpaper recovery and agent sessions.
+5. Run `swiftlint` if you have it installed.
 
-```sh
-swiftlint
-```
+For changes to platform integrations, also exercise the affected feature on a Mac. The regression suite uses temporary files and synthetic inputs. It does not install hooks, change the desktop wallpaper or run the privileged helper.
 
 ## Development Guidelines
 

@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import ImageIO
 
 struct PreparedArtworkImages: @unchecked Sendable {
     let displayImage: CGImage
@@ -20,9 +21,32 @@ struct ArtworkAverageColor: Sendable {
 }
 
 nonisolated enum ArtworkImageProcessor {
-    static func prepare(_ sourceImage: CGImage) -> PreparedArtworkImages {
-        let displayImage = resized(sourceImage, maximumPixelSize: 96)
-        let wallpaperImage = resized(sourceImage, maximumPixelSize: 1600)
+    static func prepare(base64: String, requireSquare: Bool = false) -> PreparedArtworkImages? {
+        guard let data = Data(base64Encoded: base64) else { return nil }
+        return prepare(data: data, requireSquare: requireSquare)
+    }
+
+    static func prepare(data: Data, requireSquare: Bool = false) -> PreparedArtworkImages? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        if requireSquare {
+            // Check before downsampling. Cropping a video still in the view makes it look like a cover.
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  abs(width - height) <= max(width, height) / 10 else { return nil }
+        }
+
+        // Decode only the largest image we need, and finish decoding on the artwork queue.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let wallpaperImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        let displayImage = resized(wallpaperImage, maximumPixelSize: 96)
 
         return PreparedArtworkImages(
             displayImage: displayImage,
@@ -60,9 +84,8 @@ nonisolated enum ArtworkImageProcessor {
     }
 
     private static func averageColor(of image: CGImage) -> ArtworkAverageColor? {
-        var bitmap = [UInt8](repeating: 0, count: 4)
         guard let context = CGContext(
-            data: &bitmap,
+            data: nil,
             width: 1,
             height: 1,
             bitsPerComponent: 8,
@@ -75,12 +98,14 @@ nonisolated enum ArtworkImageProcessor {
 
         context.interpolationQuality = .low
         context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-
-        return ArtworkAverageColor(
-            red: CGFloat(bitmap[0]) / 255.0,
-            green: CGFloat(bitmap[1]) / 255.0,
-            blue: CGFloat(bitmap[2]) / 255.0
-        )
+        return withExtendedLifetime(context) {
+            guard let bitmap = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            return ArtworkAverageColor(
+                red: CGFloat(bitmap[0]) / 255.0,
+                green: CGFloat(bitmap[1]) / 255.0,
+                blue: CGFloat(bitmap[2]) / 255.0
+            )
+        }
     }
 }
 

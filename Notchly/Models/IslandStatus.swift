@@ -23,4 +23,8 @@ enum IslandStatus {
     case networkPreview
     case agentCollapse
     case agentPreview
+
+    func shouldAutoClose(pointerInside: Bool) -> Bool {
+        !pointerInside && (self == .opened || self == .musicPreview)
+    }
 }

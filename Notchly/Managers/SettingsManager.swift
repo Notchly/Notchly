@@ -83,6 +83,11 @@ final class SettingsManager: ObservableObject {
         static let soundLineWidth = 36.0
         static let showSoundPercent = false
         static let showNetworkStatus = true
+        static let clipboardHistoryEnabled = false
+        static let holdToShowClipboard = true
+        static let islandMediaKeys = true
+        static let showManualCodexApprovals = false
+        static let showGrokBotNotifications = false
         static let enableCodexApprovalAlertSound = false
         static let enableCodexCompletedAlertSound = false
         static let codexCompletedAlertDuration = 2.2
@@ -104,6 +109,20 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(displayTarget.rawValue, forKey: "displayTarget") }
     }
 
+    @Published var pinnedDisplayID: String {
+        didSet { UserDefaults.standard.set(pinnedDisplayID, forKey: "pinnedDisplayID") }
+    }
+
+    @Published var displayPosition: Double {
+        didSet { UserDefaults.standard.set(displayPosition, forKey: "displayPosition") }
+    }
+
+    @Published var showTrackOnUnobstructedDisplays: Bool {
+        didSet {
+            UserDefaults.standard.set(showTrackOnUnobstructedDisplays, forKey: "showTrackOnUnobstructedDisplays")
+        }
+    }
+
     @Published var lowBatteryThreshold: Int {
         didSet { UserDefaults.standard.set(lowBatteryThreshold, forKey: "lowBatteryThreshold") }
     }
@@ -120,13 +139,8 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(enableAppleMusicAppleScriptControl, forKey: "enableAppleMusicAppleScriptControl") }
     }
 
-    @Published var launchAtLogin: Bool {
-        didSet {
-            UserDefaults.standard.set(launchAtLogin, forKey: "launchAtLogin")
-            applyLaunchAtLogin(launchAtLogin)
-        }
-    }
-    
+    @Published private(set) var launchAtLogin: Bool
+
     @Published var enableLockSound: Bool {
         didSet { UserDefaults.standard.set(enableLockSound, forKey: "enableLockSound") }
     }
@@ -211,6 +225,51 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    @Published var clipboardHistoryEnabled: Bool {
+        didSet { UserDefaults.standard.set(clipboardHistoryEnabled, forKey: "clipboardHistoryEnabled") }
+    }
+
+    @Published var holdToShowClipboard: Bool {
+        didSet { UserDefaults.standard.set(holdToShowClipboard, forKey: "holdToShowClipboard") }
+    }
+
+    @Published var islandMediaKeys: Bool {
+        didSet { UserDefaults.standard.set(islandMediaKeys, forKey: "islandMediaKeys") }
+    }
+
+    // Runtime state only. The saved switch says what the user wants, not
+    // whether this copy of Notchly has permission to install a filter.
+    enum MediaKeyStatus: Equatable {
+        case inactive, needsAccessibility, unavailable, active
+
+        init(requested: Bool, trusted: Bool, filterEnabled: Bool) {
+            if !requested { self = .inactive }
+            else if !trusted { self = .needsAccessibility }
+            else { self = filterEnabled ? .active : .unavailable }
+        }
+    }
+    @Published var mediaKeyStatus: MediaKeyStatus = .inactive
+    let retryKeyControls = PassthroughSubject<Void, Never>()
+
+    @Published var codexIndicatorPosition: CodexIndicatorPosition? {
+        didSet {
+            let key = "codexIndicatorPosition"
+            if let position = codexIndicatorPosition, let data = try? JSONEncoder().encode(position) {
+                UserDefaults.standard.set(data, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+    }
+
+    @Published var showManualCodexApprovals: Bool {
+        didSet { UserDefaults.standard.set(showManualCodexApprovals, forKey: "showManualCodexApprovals") }
+    }
+
+    @Published var showGrokBotNotifications: Bool {
+        didSet { UserDefaults.standard.set(showGrokBotNotifications, forKey: "showGrokBotNotifications") }
+    }
+
     @Published var enableCodexApprovalAlertSound: Bool {
         didSet { UserDefaults.standard.set(enableCodexApprovalAlertSound, forKey: "enableCodexApprovalAlertSound") }
     }
@@ -224,51 +283,81 @@ final class SettingsManager: ObservableObject {
     }
 
     init() {
+        // Old preferences and manually edited defaults can fall outside slider
+        // ranges. Non-finite values trap when converted to Int or Duration.
+        func value(_ key: String, in range: ClosedRange<Double>, fallback: Double) -> Double {
+            guard let saved = UserDefaults.standard.object(forKey: key) as? Double,
+                  saved.isFinite else { return fallback }
+            return min(max(saved, range.lowerBound), range.upperBound)
+        }
         self.showBattery = UserDefaults.standard.object(forKey: "showBattery") as? Bool ?? Defaults.showBattery
         self.showMusic = UserDefaults.standard.object(forKey: "showMusic") as? Bool ?? Defaults.showMusic
-        self.islandWidth = UserDefaults.standard.object(forKey: "islandWidth") as? Double ?? Defaults.islandWidth
+        self.islandWidth = value("islandWidth", in: 280...360, fallback: Defaults.islandWidth)
         self.displayTarget = Self.loadDisplayTarget()
-        self.lowBatteryThreshold = UserDefaults.standard.object(forKey: "lowBatteryThreshold") as? Int ?? Defaults.lowBatteryThreshold
-        self.musicPreviewDuration = UserDefaults.standard.object(forKey: "musicPreviewDuration") as? Double ?? Defaults.musicPreviewDuration
+        self.pinnedDisplayID = UserDefaults.standard.string(forKey: "pinnedDisplayID") ?? ""
+        self.displayPosition = value("displayPosition", in: -1...1, fallback: 0)
+        self.showTrackOnUnobstructedDisplays = UserDefaults.standard.object(
+            forKey: "showTrackOnUnobstructedDisplays"
+        ) as? Bool ?? true
+        let threshold = UserDefaults.standard.object(forKey: "lowBatteryThreshold") as? Int ?? Defaults.lowBatteryThreshold
+        self.lowBatteryThreshold = min(max(threshold, 5), 50)
+        self.musicPreviewDuration = value("musicPreviewDuration", in: 1...3, fallback: Defaults.musicPreviewDuration)
         self.enableSpotifyAppleScriptControl = UserDefaults.standard.object(forKey: "enableSpotifyAppleScriptControl") as? Bool ?? Defaults.enableSpotifyAppleScriptControl
         self.enableAppleMusicAppleScriptControl = UserDefaults.standard.object(forKey: "enableAppleMusicAppleScriptControl") as? Bool ?? Defaults.enableAppleMusicAppleScriptControl
 
-        let savedLaunchAtLogin = UserDefaults.standard.object(forKey: "launchAtLogin") as? Bool
-        let systemLaunchAtLogin = SMAppService.mainApp.status == .enabled
-        self.launchAtLogin = savedLaunchAtLogin ?? systemLaunchAtLogin
+        self.launchAtLogin = SMAppService.mainApp.status == .enabled
         self.enableLockSound = UserDefaults.standard.object(forKey: "enableLockSound") as? Bool ?? Defaults.enableLockSound
         self.hideNotchWhenFullscreen = UserDefaults.standard.object(forKey: "hideNotchWhenFullscreen") as? Bool ?? Defaults.hideNotchWhenFullscreen
         self.showFocusAnimations = UserDefaults.standard.object(forKey: "showFocusAnimations") as? Bool ?? Defaults.showFocusAnimations
-        self.focusAnimationDuration = UserDefaults.standard.object(forKey: "focusAnimationDuration") as? Double ?? Defaults.focusAnimationDuration
+        self.focusAnimationDuration = value("focusAnimationDuration", in: 0.8...4, fallback: Defaults.focusAnimationDuration)
         self.hideFocusLabel = UserDefaults.standard.object(forKey: "hideFocusLabel") as? Bool ?? Defaults.hideFocusLabel
         self.showBrightnessStatus = UserDefaults.standard.object(forKey: "showBrightnessStatus") as? Bool ?? Defaults.showBrightnessStatus
         self.showBrightnessLine = UserDefaults.standard.object(forKey: "showBrightnessLine") as? Bool ?? Defaults.showBrightnessLine
-        self.brightnessLineWidth = UserDefaults.standard.object(forKey: "brightnessLineWidth") as? Double ?? Defaults.brightnessLineWidth
+        self.brightnessLineWidth = value("brightnessLineWidth", in: 20...40, fallback: Defaults.brightnessLineWidth)
         self.showBrightnessPercent = UserDefaults.standard.object(forKey: "showBrightnessPercent") as? Bool ?? Defaults.showBrightnessPercent
         self.showSoundStatus = UserDefaults.standard.object(forKey: "showSoundStatus") as? Bool ?? Defaults.showSoundStatus
         self.showSoundLine = UserDefaults.standard.object(forKey: "showSoundLine") as? Bool ?? Defaults.showSoundLine
-        self.soundLineWidth = UserDefaults.standard.object(forKey: "soundLineWidth") as? Double ?? Defaults.soundLineWidth
+        self.soundLineWidth = value("soundLineWidth", in: 20...40, fallback: Defaults.soundLineWidth)
         self.showSoundPercent = UserDefaults.standard.object(forKey: "showSoundPercent") as? Bool ?? Defaults.showSoundPercent
         self.showNetworkStatus = UserDefaults.standard.object(forKey: "showNetworkStatus") as? Bool ?? Defaults.showNetworkStatus
+        self.clipboardHistoryEnabled = UserDefaults.standard.object(forKey: "clipboardHistoryEnabled") as? Bool
+            ?? Defaults.clipboardHistoryEnabled
+        self.holdToShowClipboard = UserDefaults.standard.object(forKey: "holdToShowClipboard") as? Bool
+            ?? Defaults.holdToShowClipboard
+        self.islandMediaKeys = UserDefaults.standard.object(forKey: "islandMediaKeys") as? Bool
+            ?? Defaults.islandMediaKeys
+        self.codexIndicatorPosition = UserDefaults.standard.data(forKey: "codexIndicatorPosition")
+            .flatMap { try? JSONDecoder().decode(CodexIndicatorPosition.self, from: $0) }
+        self.showManualCodexApprovals = UserDefaults.standard.object(forKey: "showManualCodexApprovals") as? Bool
+            ?? Defaults.showManualCodexApprovals
+        self.showGrokBotNotifications = UserDefaults.standard.object(forKey: "showGrokBotNotifications") as? Bool
+            ?? Defaults.showGrokBotNotifications
         let legacyCodexAlertSound = UserDefaults.standard.object(forKey: "enableCodexAlertSound") as? Bool
         self.enableCodexApprovalAlertSound = UserDefaults.standard.object(forKey: "enableCodexApprovalAlertSound") as? Bool ?? legacyCodexAlertSound ?? Defaults.enableCodexApprovalAlertSound
         self.enableCodexCompletedAlertSound = UserDefaults.standard.object(forKey: "enableCodexCompletedAlertSound") as? Bool ?? legacyCodexAlertSound ?? Defaults.enableCodexCompletedAlertSound
-        self.codexCompletedAlertDuration = UserDefaults.standard.object(forKey: "codexCompletedAlertDuration") as? Double ?? Defaults.codexCompletedAlertDuration
+        self.codexCompletedAlertDuration = value("codexCompletedAlertDuration", in: 1.5...6, fallback: Defaults.codexCompletedAlertDuration)
 
         normalizeStatusDisplayModes()
     }
 
     func refreshLaunchAtLoginStatus() {
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        let enabled = SMAppService.mainApp.status == .enabled
+        if enabled != launchAtLogin { launchAtLogin = enabled }
     }
 
     func resetGeneralSettings() {
         islandWidth = Defaults.islandWidth
         displayTarget = Defaults.displayTarget
-        launchAtLogin = Defaults.launchAtLogin
+        pinnedDisplayID = ""
+        displayPosition = 0
+        showTrackOnUnobstructedDisplays = true
+        setLaunchAtLogin(Defaults.launchAtLogin)
         enableLockSound = Defaults.enableLockSound
         hideNotchWhenFullscreen = Defaults.hideNotchWhenFullscreen
         showNetworkStatus = Defaults.showNetworkStatus
+        clipboardHistoryEnabled = Defaults.clipboardHistoryEnabled
+        holdToShowClipboard = Defaults.holdToShowClipboard
+        islandMediaKeys = Defaults.islandMediaKeys
     }
 
     func resetFocusSettings() {
@@ -304,6 +393,9 @@ final class SettingsManager: ObservableObject {
     }
 
     func resetCodexSettings() {
+        codexIndicatorPosition = nil
+        showManualCodexApprovals = Defaults.showManualCodexApprovals
+        showGrokBotNotifications = Defaults.showGrokBotNotifications
         enableCodexApprovalAlertSound = Defaults.enableCodexApprovalAlertSound
         enableCodexCompletedAlertSound = Defaults.enableCodexCompletedAlertSound
         codexCompletedAlertDuration = Defaults.codexCompletedAlertDuration
@@ -321,7 +413,8 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    private func applyLaunchAtLogin(_ enabled: Bool) {
+    func setLaunchAtLogin(_ enabled: Bool) {
+        guard enabled != launchAtLogin else { return }
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -329,11 +422,10 @@ final class SettingsManager: ObservableObject {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            let actual = SMAppService.mainApp.status == .enabled
-            if launchAtLogin != actual {
-                launchAtLogin = actual
-            }
+            NSLog("[Settings] Could not update login item: %@", error.localizedDescription)
         }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+        UserDefaults.standard.set(launchAtLogin, forKey: "launchAtLogin")
     }
 
     private static func loadDisplayTarget() -> DisplayTarget {
