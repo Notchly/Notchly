@@ -48,3 +48,7 @@ Config.local.xcconfig
 
 # Logs
 *.log
+
+# Local translation model weights
+*.gguf
+*.gguf.part

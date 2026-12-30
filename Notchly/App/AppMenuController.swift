@@ -16,18 +16,21 @@ final class AppMenuController: NSObject {
     private let settingsWindow: SettingsWindow
     private let whatsNewWindow: WhatsNewWindow
     private let updaterController: SPUStandardUpdaterController
+    private let translationManager: TranslationManager
     private let agentEventManager: AgentEventManager
 
     init(
         settingsWindow: SettingsWindow,
         whatsNewWindow: WhatsNewWindow,
         updaterController: SPUStandardUpdaterController,
-        agentEventManager: AgentEventManager
+        agentEventManager: AgentEventManager,
+        translationManager: TranslationManager
     ) {
         self.settingsWindow = settingsWindow
         self.whatsNewWindow = whatsNewWindow
         self.updaterController = updaterController
         self.agentEventManager = agentEventManager
+        self.translationManager = translationManager
         super.init()
     }
 
@@ -86,6 +89,10 @@ final class AppMenuController: NSObject {
         let menu = NSMenu()
         menu.addItem(versionItem)
         menu.addItem(settingsItem)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Translate Text…", action: #selector(translateText), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Translate Clipboard…", action: #selector(translateClipboard), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Translate in Separate Panel…", action: #selector(translateSeparate), keyEquivalent: "").target = self
 
 #if DEBUG
         let testCodexItem = NSMenuItem(
@@ -163,6 +170,12 @@ final class AppMenuController: NSObject {
         whatsNewWindow.simulateUpdateForTesting()
     }
 #endif
+
+    @objc private func translateText() { translationManager.openManual() }
+    @objc private func translateClipboard() {
+        translationManager.receiveSelection { TranslationServiceProvider.clipboardText() }
+    }
+    @objc private func translateSeparate() { translationManager.openSeparate() }
 
     @objc private func openSettings() {
         settingsWindow.show()

@@ -15,6 +15,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case battery = "Battery"
     case music = "Now Playing"
     case codex = "AI Agents"
+    case extensions = "Extensions"
     case about = "About"
 
     var id: Self { self }
@@ -28,6 +29,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .battery: "battery.100percent"
         case .music: "music.note"
         case .codex: "sparkles"
+        case .extensions: "puzzlepiece.extension.fill"
         case .about: "info.circle"
         }
     }
@@ -41,6 +43,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .battery: .green
         case .music: .red
         case .codex: .mint
+        case .extensions: .purple
         }
     }
 
@@ -64,6 +67,14 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
             "Spotify Likes, Apple Music, playback controls, music previews, preview duration, Automation."
         case .codex:
             "Codex, Claude Code, Cursor, agent hooks, Grok Bot notifications, manual approvals, sounds, alert timing."
+        case .extensions:
+            """
+            AI Translator, translate selected text, auto-translate selection, auto translate, automatic translation,
+            translate clipboard, translate with double ⌘C, double copy, command C twice, excluded apps,
+            Accessibility, offline translation, translate into, target language, automatic, language pair,
+            fallback language, translation languages, \(TranslationLanguage.allCases.map(\.name).joined(separator: ", ")),
+            Services, Hy-MT3, download model.
+            """
         case .about:
             "Version, links, website, contact, feedback and app information."
         }

@@ -63,9 +63,12 @@ private final class ManagedSpaceFullscreenDetector {
 @MainActor
 final class SkyLightOverlayController {
     private let environment: AppEnvironment
+    private let translationPanel = TranslationPanelController()
+    private lazy var automaticTranslation = AutomaticTranslationController(manager: environment.translationManager)
     private lazy var clipboardPopup = ClipboardPopupController(history: environment.fileShelf.history)
     private lazy var clipboardShortcut = ClipboardShortcut { [weak self] in
         guard let self, self.environment.lockScreenOverlayModel.state == .music,
+              !self.environment.translationManager.presentation.usesPanel,
               self.environment.settingsManager.clipboardHistoryEnabled else { return }
         self.clipboardPopup.toggle()
     }
@@ -117,9 +120,46 @@ final class SkyLightOverlayController {
         installScreenObserver()
         installSettingsObserver()
         updateOverlayScreen(force: true)
+        installTranslationObservers()
+        automaticTranslation.start()
+    }
+
+    private func installTranslationObservers() {
+        let manager = environment.translationManager
+        manager.refreshFullscreen = { [weak self] in self?.evaluateFullscreenVisibility() }
+        environment.agentEventManager.$currentEvent
+            .map { $0?.kind == .accessRequest }
+            .removeDuplicates()
+            .sink { [weak manager] in manager?.setApproval($0) }
+            .store(in: &keyObservers)
+        manager.$presentation
+            .map { $0 == .selection ? .closed : $0 }
+            .removeDuplicates()
+            .sink { [weak self] mode in
+                guard let self else { return }
+                self.environment.dynamicManager.translationPresentation = mode
+                if mode.usesPanel {
+                    self.clipboardPopup.dismiss()
+                    (self.islandWindowController?.window as? FileShelfIslandPanel)?.setShelfSelected(false)
+                }
+                if mode == .island { self.islandWindowController?.window?.orderOut(nil) }
+                if let screen = self.currentScreen ?? self.targetScreen() {
+                    self.placeTranslation(mode, on: screen)
+                    if mode != .island { self.showIslandWindow(on: screen) }
+                } else {
+                    self.translationPanel.dismiss()
+                }
+            }.store(in: &keyObservers)
+    }
+
+    private func placeTranslation(_ mode: TranslationManager.Presentation, on screen: NSScreen) {
+        translationPanel.present(mode, manager: environment.translationManager, on: screen,
+            islandFrame: islandWindowFrame(for: screen, size: islandWindowSize))
     }
 
     func stop() {
+        automaticTranslation.stop()
+        translationPanel.dismiss()
         codexIndicator.stop()
         keyObservers.removeAll()
         keyControls.stop()
@@ -270,6 +310,10 @@ final class SkyLightOverlayController {
         environment.lockScreenWallpaperManager.recoverWhenIdle()
         guard let screen = targetScreen() else { return }
 
+        defer {
+            let mode = environment.dynamicManager.translationPresentation
+            if mode.visible { placeTranslation(mode, on: screen) }
+        }
         let screenID = displayID(for: screen)
         let didChangeDisplay = currentScreenID != screenID
 
@@ -349,7 +393,7 @@ final class SkyLightOverlayController {
         }
 
         updateIslandWindowFrame(on: screen)
-        if isIslandHiddenForFullscreen {
+        if isIslandHiddenForFullscreen || environment.dynamicManager.translationPresentation == .island {
             islandWindowController?.window?.orderOut(nil)
         } else {
             islandWindowController?.window?.orderFrontRegardless()
@@ -561,8 +605,10 @@ final class SkyLightOverlayController {
         .store(in: &keyObservers)
         ClipboardPaste.refreshLayout()
 
-        let hold = settings.$clipboardHistoryEnabled.combineLatest(settings.$holdToShowClipboard)
-            .map { $0 && $1 }
+        let hold = settings.$clipboardHistoryEnabled
+            .combineLatest(settings.$holdToShowClipboard, environment.translationManager.$presentation)
+            .map { $0 && $1 && !$2.usesPanel }
+            .removeDuplicates()
         let media = settings.$islandMediaKeys.combineLatest(settings.$showSoundStatus, settings.$showBrightnessStatus)
             .map { $0 && ($1 || $2) }
         // Check trust again when the user returns from Accessibility settings.
@@ -583,6 +629,7 @@ final class SkyLightOverlayController {
     private func pasteDestination() -> pid_t? {
         guard environment.lockScreenOverlayModel.state == .music,
               environment.settingsManager.clipboardHistoryEnabled, environment.settingsManager.holdToShowClipboard,
+              !environment.translationManager.presentation.usesPanel,
               !clipboardPopup.isOpen, !(NSApp.keyWindow is FileShelfIslandPanel),
               let app = NSWorkspace.shared.frontmostApplication, app.isActive, app.processIdentifier != getpid(),
               !IsSecureEventInputEnabled(), ClipboardPaste.available, !isScreenLocked() else { return nil }
@@ -616,6 +663,7 @@ final class SkyLightOverlayController {
         guard isIslandHiddenForFullscreen != hidden else { return }
 
         isIslandHiddenForFullscreen = hidden
+        environment.translationManager.setFullscreenHidden(hidden)
         codexIndicator.hiddenForFullscreen = hidden
 
         if hidden {
@@ -745,6 +793,7 @@ final class SkyLightOverlayController {
             codexIndicator: codexIndicator,
             lockScreenOverlayModel: environment.lockScreenOverlayModel,
             animationsEnabled: true,
+            resumeTranslation: { [weak self] in self?.environment.translationManager.resume() },
             onShelfSelectionChange: { [weak window] in window?.setShelfSelected($0) },
             onMediaAvailabilityChange: { [weak self] in self?.canShowMediaStatus = $0 },
             onClosedHeightChange: { [weak self] height in

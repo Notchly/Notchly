@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import Metal
 import Foundation
 import Combine
 import CoreGraphics
@@ -59,12 +60,34 @@ final class AppEnvironment {
         agentEventManager: agentEventManager
     )
 
+    // Evaluated only when the card is opened or translation is requested.
+    private static let translationRequirement: String? = {
+        guard LlamaEngine.isAvailable else { return "Requires a native Apple Silicon build of Notchly." }
+        return MTLCreateSystemDefaultDevice() == nil ? "Requires a Metal-capable GPU." : nil
+    }()
+
+    lazy var extensions: BuiltInExtensions = {
+        let manager = TranslationManager(
+            store: ModelStore(), engine: LlamaEngine(),
+            requirements: { AppEnvironment.translationRequirement },
+            copy: { [weak self] value in
+                guard TranslationServiceProvider.write(value) else { return false }
+                self?.fileShelf.history.ignoreCurrentCopy()
+                return true
+            }
+        )
+        manager.showExtensions = { [weak self] in self?.settingsWindow.showExtensions() }
+        return BuiltInExtensions(translator: manager)
+    }()
+    var translationManager: TranslationManager { extensions.translator }
+
     lazy var settingsWindow = SettingsWindow(
         settingsManager: settingsManager,
         codexHookIntegrationManager: codexHookIntegrationManager,
         claudeHookIntegrationManager: claudeHookIntegrationManager,
         cursorHookIntegrationManager: cursorHookIntegrationManager,
-        lockScreenIdentityManager: lockScreenIdentityManager
+        lockScreenIdentityManager: lockScreenIdentityManager,
+        translationManager: translationManager
     )
 }
 

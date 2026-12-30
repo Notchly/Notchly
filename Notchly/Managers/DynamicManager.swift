@@ -10,6 +10,7 @@ import Combine
 
 @MainActor
 final class DynamicManager: ObservableObject {
+    @Published var translationPresentation: TranslationManager.Presentation = .closed
     @Published var currentModule: IslandModule = .none
 
     let batteryManager: BatteryManager

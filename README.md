@@ -77,6 +77,22 @@ Use **Settings → General → Allow Access** to grant Accessibility in macOS. W
 
 If you see the macOS slider, check the status beneath **Island-Only Volume and Brightness**. Look for **Keyboard filter active**. If you use both Xcode and an installed copy, click **Show Running App in Finder** and grant that copy access under **System Settings → Privacy & Security → Accessibility**. If registration fails after granting access, click **Retry**.
 
+## AI Translator
+
+On an Apple Silicon Mac running Notchly natively with Metal, open **Settings → Extensions → AI Translator** and choose **Install**. The optional 1.35 GB [Tencent Hy-MT3 model](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) runs locally. All 17 languages work offline with the same download.
+
+Use **Settings → Extensions → AI Translator → Translate into** to choose a language for every translation. **Automatic** switches between English and Russian by default. Expand **Language pair** to change the two languages and the fallback for other text. Changes in a popup or panel apply only to that session.
+
+- For a popup above the highlight, turn on **Settings → Extensions → AI Translator → Auto-translate selection**. It starts off. Allow Accessibility access, then drag across text or double-click a word and pause for 400 ms. Use **Excluded Apps** to skip particular apps.
+- To translate on demand, turn on **Translate with double ⌘C** in the same settings. Select text and press **⌘C twice within half a second**. Leave automatic translation off if you only want the shortcut. This uses the new copy and leaves it on the clipboard. If the app hides the selection position, the bubble uses the original drag, a focused field or the pointer.
+- For one-off translation, select text in an app such as TextEdit and choose **Services → Translate in Notchly**. For a shortcut, open **System Settings → Keyboard → Keyboard Shortcuts → Services**.
+- If an app doesn't expose its selection, copy the text and choose **Translate Clipboard…** from the Notchly menu. This command works independently of clipboard history. When the notch is hidden in full screen, the command and Services use a separate panel.
+- For manual entry, choose **Translate Text…** from the Notchly menu, type or paste, and press **⌘Return**. Use **Translate in Separate Panel…** when the notch is hidden in full screen.
+- **Copy** writes the result to this Mac’s clipboard. **Swap Languages** puts the translation into the input for editing. **Esc** cancels and clears the session.
+- **Disable** keeps the model on disk. **Uninstall** removes its files and resets translator settings.
+
+The translator keeps no history. Automatic selection lookup uses Accessibility. Manual entry and Services work without this permission. Selection lookup leaves the clipboard unchanged. Other local apps can read copied text. See [limits, privacy and troubleshooting](docs/TRANSLATOR.md).
+
 ## Spotify Likes
 
 Likes are optional. Playback and cover art work independently of Spotify sign-in.
@@ -141,6 +157,7 @@ With **Show Music** enabled, Notchly uses Spotify’s track ID to request cover 
 - Music preview timing, Spotify Likes and AppleScript controls.
 - Preferred display, fallback screen and positioning on displays without a notch.
 - Agent hooks, manual Codex approval alerts, sounds and alert duration.
+- Extensions for optional on-device translation.
 
 ## Build From Source
 
@@ -159,6 +176,7 @@ xcodebuild -project Notchly.xcodeproj -scheme Notchly -configuration Debug build
 ## Dependencies
 
 - [Sparkle](https://sparkle-project.org/) for app updates.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13839) for local inference. SwiftPM verifies the pinned binary when building. The app bundle excludes model weights.
 - [SkyLightWindow](https://github.com/Lakr233/SkyLightWindow) for overlay windows.
 - [mediaremote-adapter](https://github.com/ejbills/mediaremote-adapter) for Now Playing / MediaRemote access.
 

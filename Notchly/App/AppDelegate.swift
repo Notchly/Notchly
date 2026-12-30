@@ -20,17 +20,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var isPrimaryInstance: Bool?
 
+    private lazy var translationService = TranslationServiceProvider(manager: environment.translationManager)
+    private lazy var translationLifecycle = TranslationLifecycle(manager: environment.translationManager)
+
     private lazy var menuController = AppMenuController(
         settingsWindow: environment.settingsWindow,
         whatsNewWindow: environment.whatsNewWindow,
         updaterController: environment.updaterController,
-        agentEventManager: environment.agentEventManager
+        agentEventManager: environment.agentEventManager,
+        translationManager: environment.translationManager
     )
 
     private lazy var lockScreenController = LockScreenStateController(
         model: environment.lockScreenOverlayModel,
-        onLocked: { ShelfQuickLook.close() },
-        onUnlocked: { [environment] in
+        onLocked: { [weak self] in
+            self?.translationLifecycle.setLocked(true)
+            ShelfQuickLook.close()
+        },
+        onUnlocked: { [weak self, environment] in
+            self?.translationLifecycle.setLocked(false)
             environment.lockScreenWallpaperManager.hide()
         }
     )
@@ -64,6 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if enabled { network.start() } else { network.stop() }
             }
         overlayController.show()
+        translationLifecycle.start()
+        lockScreenController.start()
+        NSApp.servicesProvider = translationService
         environment.lockScreenIdentityManager.start(
             observing: environment.lockScreenOverlayModel
         )
@@ -75,7 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             self.environment.focusManager.start()
-            self.lockScreenController.start()
 
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
@@ -99,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         networkSetting = nil
         environment.networkStatusManager.stop()
         environment.lockScreenIdentityManager.stop()
+        NSApp.servicesProvider = nil
+        translationLifecycle.stop()
         lockScreenController.stop()
         overlayController.stop()
     }

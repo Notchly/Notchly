@@ -182,7 +182,7 @@ extension ContentView {
     }
 
     func handleHover(_ hovering: Bool) {
-        guard isPointerInsideIsland != hovering else { return }
+        guard dynamicManager.translationPresentation != .island, isPointerInsideIsland != hovering else { return }
 
         isPointerInsideIsland = hovering
 
@@ -293,6 +293,9 @@ extension ContentView {
 
     func handleAgentEventChange(_ event: AgentEvent?) {
         guard lockScreenOverlayModel.state == .music else { return }
+        if event?.kind == .accessRequest && dynamicManager.translationPresentation == .suspended {
+            tool = .home
+        }
         // Never replace controls under the pointer. The dashboard updates live,
         // and any alert still pending is presented on leaving the tool.
         guard !isBrowsingTools else { return }
@@ -452,6 +455,7 @@ extension ContentView {
     }
 
     func scheduleAutoClose(after seconds: Double = 2.0) {
+        guard dynamicManager.translationPresentation != .island else { return }
         autoExpandMusicTask?.cancel()
 
         autoExpandMusicTask = Task { @MainActor in

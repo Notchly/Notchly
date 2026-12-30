@@ -9,6 +9,15 @@
 /* Begin PBXBuildFile section */
 		A10000012FA1000100A10001 /* NotchlyIdentityHelper in Embed Identity Helper */ = {isa = PBXBuildFile; fileRef = A10000032FA1000100A10003 /* NotchlyIdentityHelper */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		A10000022FA1000100A10002 /* xyz.notchly.Notchly.IdentityHelper.plist in Embed LaunchDaemon */ = {isa = PBXBuildFile; fileRef = A10000042FA1000100A10004 /* xyz.notchly.Notchly.IdentityHelper.plist */; };
+		B121A001325417E000ED4F01 /* NotchlyLlama in Frameworks */ = {isa = PBXBuildFile; productRef = B121A003325417E000ED4F03 /* NotchlyLlama */; };
+		B1234500000000000000001E /* Xcode/TranslatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000014 /* Xcode/TranslatorTests.swift */; };
+		B1234500000000000000001F /* ModelStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000015 /* ModelStoreTests.swift */; };
+		B12345000000000000000020 /* TranslationManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000016 /* TranslationManagerTests.swift */; };
+		B12345000000000000000021 /* TranslationEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000017 /* TranslationEditorTests.swift */; };
+		B12345000000000000000022 /* TranslationServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000018 /* TranslationServiceTests.swift */; };
+		B12345000000000000000043 /* AutomaticTranslationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000033 /* AutomaticTranslationTests.swift */; };
+		B12345000000000000000042 /* SelectionTranslationPopupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000032 /* SelectionTranslationPopupTests.swift */; };
+		B12345000000000000000041 /* TranslationSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000031 /* TranslationSelectionTests.swift */; };
 		CE09F2B32F7D845B0088ADC6 /* SkyLightWindow in Frameworks */ = {isa = PBXBuildFile; productRef = CE09F2B22F7D845B0088ADC6 /* SkyLightWindow */; };
 		CE30A0C22F71B03C006A3998 /* MediaRemoteAdapter in Frameworks */ = {isa = PBXBuildFile; productRef = CE30A0C12F71B03C006A3998 /* MediaRemoteAdapter */; };
 		CE30A0FE2F740A96006A3998 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = CE30A0FD2F740A96006A3998 /* Sparkle */; };
@@ -62,10 +71,43 @@
 /* Begin PBXFileReference section */
 		A10000032FA1000100A10003 /* NotchlyIdentityHelper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = NotchlyIdentityHelper; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000042FA1000100A10004 /* xyz.notchly.Notchly.IdentityHelper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = xyz.notchly.Notchly.IdentityHelper.plist; sourceTree = "<group>"; };
+		B12345000000000000000002 /* TranslatorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TranslatorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B12345000000000000000014 /* Xcode/TranslatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Xcode/TranslatorTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000015 /* ModelStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStoreTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000016 /* TranslationManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationManagerTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000017 /* TranslationEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationEditorTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000018 /* TranslationServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationServiceTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000033 /* AutomaticTranslationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticTranslationTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000032 /* SelectionTranslationPopupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionTranslationPopupTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000031 /* TranslationSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationSelectionTests.swift; sourceTree = "<group>"; };
 		CE30A0B52F71A7F8006A3998 /* MediaRemote.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MediaRemote.framework; path = ../../../../System/Library/PrivateFrameworks/MediaRemote.framework; sourceTree = "<group>"; };
 		CE5CF1002F7F000100B82701 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		CEDD2D692F6772D000574141 /* Notchly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Notchly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		B12345000000000000000006 /* Exceptions for "Notchly" folder in "TranslatorTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				App/AutomaticTranslationController.swift,
+				App/SelectionTranslationPopup.swift,
+				Helpers/ClipboardPaste.swift,
+				Helpers/ClipboardPrivacy.swift,
+				Helpers/isScreenLocked.swift,
+				Managers/ClipboardHistory.swift,
+				Managers/FileShelf.swift,
+				Translator/ModelDownload.swift,
+				Translator/ModelStore.swift,
+				Translator/TranslationLifecycle.swift,
+				Translator/TranslationManager.swift,
+				Translator/TranslationSelection.swift,
+				Translator/TranslationServiceProvider.swift,
+				Translator/TranslationTypes.swift,
+				Views/Island/Translator/TranslationEditor.swift,
+			);
+			target = B12345000000000000000001 /* TranslatorTests */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet section */
 		CE09F1D42F7D5E670088ADC6 /* Exceptions for "Notchly" folder in "Embed Frameworks" phase from "Notchly" target */ = {
@@ -89,6 +131,7 @@
 		CEDD2D6B2F6772D000574141 /* Notchly */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				B12345000000000000000006 /* Exceptions for "Notchly" folder in "TranslatorTests" target */,
 				CE09F1D42F7D5E670088ADC6 /* Exceptions for "Notchly" folder in "Embed Frameworks" phase from "Notchly" target */,
 			);
 			path = Notchly;
@@ -111,12 +154,28 @@
 				CE30A0FE2F740A96006A3998 /* Sparkle in Frameworks */,
 				CE09F2B32F7D845B0088ADC6 /* SkyLightWindow in Frameworks */,
 				CE30A0C22F71B03C006A3998 /* MediaRemoteAdapter in Frameworks */,
+				B121A001325417E000ED4F01 /* NotchlyLlama in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		B12345000000000000000005 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				B12345000000000000000014 /* Xcode/TranslatorTests.swift */,
+				B12345000000000000000015 /* ModelStoreTests.swift */,
+				B12345000000000000000016 /* TranslationManagerTests.swift */,
+				B12345000000000000000017 /* TranslationEditorTests.swift */,
+				B12345000000000000000018 /* TranslationServiceTests.swift */,
+				B12345000000000000000033 /* AutomaticTranslationTests.swift */,
+				B12345000000000000000032 /* SelectionTranslationPopupTests.swift */,
+				B12345000000000000000031 /* TranslationSelectionTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
 		CE5CF1012F7F000100B82701 /* Config */ = {
 			isa = PBXGroup;
 			children = (
@@ -139,6 +198,7 @@
 			children = (
 				CEDD2D6A2F6772D000574141 /* Products */,
 				CEDD2D6B2F6772D000574141 /* Notchly */,
+				B12345000000000000000005 /* Tests */,
 				A10000052FA1000100A10005 /* NotchlyIdentityHelper */,
 				CE5CF1012F7F000100B82701 /* Config */,
 				CE9929AF2F71851800EE3029 /* Frameworks */,
@@ -149,6 +209,7 @@
 			isa = PBXGroup;
 			children = (
 				CEDD2D692F6772D000574141 /* Notchly.app */,
+				B12345000000000000000002 /* TranslatorTests.xctest */,
 				A10000032FA1000100A10003 /* NotchlyIdentityHelper */,
 			);
 			name = Products;
@@ -179,6 +240,21 @@
 			productReference = A10000032FA1000100A10003 /* NotchlyIdentityHelper */;
 			productType = "com.apple.product-type.tool";
 		};
+		B12345000000000000000001 /* TranslatorTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B12345000000000000000004 /* Build configuration list for PBXNativeTarget "TranslatorTests" */;
+			buildPhases = (
+				B12345000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TranslatorTests;
+			productName = TranslatorTests;
+			productReference = B12345000000000000000002 /* TranslatorTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		CEDD2D682F6772D000574141 /* Notchly */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = CEDD2D742F6772D100574141 /* Build configuration list for PBXNativeTarget "Notchly" */;
@@ -203,6 +279,7 @@
 				CE30A0C12F71B03C006A3998 /* MediaRemoteAdapter */,
 				CE30A0FD2F740A96006A3998 /* Sparkle */,
 				CE09F2B22F7D845B0088ADC6 /* SkyLightWindow */,
+				B121A003325417E000ED4F03 /* NotchlyLlama */,
 			);
 			productName = DynamicIsland;
 			productReference = CEDD2D692F6772D000574141 /* Notchly.app */;
@@ -236,6 +313,7 @@
 			mainGroup = CEDD2D602F6772D000574141;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				B121A002325417E000ED4F02 /* XCLocalSwiftPackageReference "Vendor/NotchlyLlama" */,
 				CE30A0C02F71B03C006A3998 /* XCRemoteSwiftPackageReference "mediaremote-adapter" */,
 				CE30A0FC2F740A96006A3998 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				CE09F2B12F7D845B0088ADC6 /* XCRemoteSwiftPackageReference "SkyLightWindow" */,
@@ -245,6 +323,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				B12345000000000000000001 /* TranslatorTests */,
 				CEDD2D682F6772D000574141 /* Notchly */,
 				A100000B2FA1000100A1000B /* NotchlyIdentityHelper */,
 			);
@@ -273,6 +352,21 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B12345000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1234500000000000000001E /* Xcode/TranslatorTests.swift in Sources */,
+				B1234500000000000000001F /* ModelStoreTests.swift in Sources */,
+				B12345000000000000000020 /* TranslationManagerTests.swift in Sources */,
+				B12345000000000000000021 /* TranslationEditorTests.swift in Sources */,
+				B12345000000000000000022 /* TranslationServiceTests.swift in Sources */,
+				B12345000000000000000043 /* AutomaticTranslationTests.swift in Sources */,
+				B12345000000000000000042 /* SelectionTranslationPopupTests.swift in Sources */,
+				B12345000000000000000041 /* TranslationSelectionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -335,6 +429,34 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		B12345000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.6;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.notchly.TranslatorTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		B12345000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.6;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.notchly.TranslatorTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
@@ -614,6 +736,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		B12345000000000000000004 /* Build configuration list for PBXNativeTarget "TranslatorTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B12345000000000000000007 /* Debug */,
+				B12345000000000000000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		CEDD2D642F6772D000574141 /* Build configuration list for PBXProject "Notchly" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -633,6 +764,13 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B121A002325417E000ED4F02 /* XCLocalSwiftPackageReference "Vendor/NotchlyLlama" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Vendor/NotchlyLlama;
+		};
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
 		CE09F2B12F7D845B0088ADC6 /* XCRemoteSwiftPackageReference "SkyLightWindow" */ = {
@@ -662,6 +800,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		B121A003325417E000ED4F03 /* NotchlyLlama */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B121A002325417E000ED4F02 /* XCLocalSwiftPackageReference "Vendor/NotchlyLlama" */;
+			productName = NotchlyLlama;
+		};
 		CE09F2B22F7D845B0088ADC6 /* SkyLightWindow */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = CE09F2B12F7D845B0088ADC6 /* XCRemoteSwiftPackageReference "SkyLightWindow" */;

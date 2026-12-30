@@ -16,20 +16,30 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let claudeHookIntegrationManager: ClaudeHookIntegrationManager
     private let cursorHookIntegrationManager: CursorHookIntegrationManager
     private let lockScreenIdentityManager: LockScreenIdentityManager
+    private let translationManager: TranslationManager
+    private var navigation = SettingsNavigation()
 
     init(
         settingsManager: SettingsManager,
         codexHookIntegrationManager: CodexHookIntegrationManager,
         claudeHookIntegrationManager: ClaudeHookIntegrationManager,
         cursorHookIntegrationManager: CursorHookIntegrationManager,
-        lockScreenIdentityManager: LockScreenIdentityManager
+        lockScreenIdentityManager: LockScreenIdentityManager,
+        translationManager: TranslationManager
     ) {
         self.settingsManager = settingsManager
         self.codexHookIntegrationManager = codexHookIntegrationManager
         self.claudeHookIntegrationManager = claudeHookIntegrationManager
         self.cursorHookIntegrationManager = cursorHookIntegrationManager
         self.lockScreenIdentityManager = lockScreenIdentityManager
+        self.translationManager = translationManager
         super.init()
+    }
+
+    func showExtensions() {
+        navigation.searchText = ""
+        navigation.section = .extensions
+        show()
     }
 
     func show() {
@@ -37,9 +47,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
         let window = window ?? makeWindow()
         self.window = window
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+
+        // Let the status menu finish tracking and the activation policy change
+        // take effect. A close or minimize in the meantime must win.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let window, self?.window === window,
+                  !NSApp.isHidden, !window.isMiniaturized else { return }
+            let target = window.attachedSheet ?? window
+            target.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            // Activation can be asynchronous. Raise just this window without
+            // pinning it above the app the user switches to next.
+            if !NSApp.isActive { target.orderFrontRegardless() }
+        }
     }
 
     private func makeWindow() -> NSWindow {
@@ -56,10 +79,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             claudeHookIntegrationManager: claudeHookIntegrationManager,
             cursorHookIntegrationManager: cursorHookIntegrationManager,
             lockScreenIdentityManager: lockScreenIdentityManager,
+            translationManager: translationManager,
+            navigation: navigation,
             onTitleChange: { [weak window] title in window?.title = title }
         )
         window.toolbarStyle = .unified
         window.tabbingMode = .disallowed
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .canJoinAllApplications]
         window.delegate = self
         window.title = "Settings"
         window.isReleasedWhenClosed = false
@@ -72,6 +98,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window = nil
+        navigation = SettingsNavigation()
         let closingWindow = notification.object as? NSWindow
         let hasOtherWindow = NSApp.windows.contains { candidate in
             candidate !== closingWindow && candidate.level == .normal &&

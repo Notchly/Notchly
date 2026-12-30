@@ -18,6 +18,9 @@ swiftc -module-cache-path "$work/cache" -default-isolation MainActor \
   Notchly/Views/Shared/{IslandControlButtonStyle,ShelfMotion}.swift \
   Notchly/Views/Island/{FileShelfPanel,FileShelfIslandPanel,ShelfFilePreview,ClipboardEntryLabel}.swift \
   Notchly/Views/Island/{ClipboardHistoryList,ClipboardPopupView}.swift \
-  Notchly/App/{ClipboardPopupController,IslandKeyControls}.swift Notchly/Helpers/{ClipboardCaret,ClipboardPaste}.swift \
+  Notchly/App/{ClipboardPopupController,IslandKeyControls}.swift Notchly/Helpers/{ClipboardCaret,ClipboardPaste,ClipboardPrivacy}.swift \
+  Notchly/Translator/{TranslationTypes,TranslationManager,ModelStore,ModelDownload,TranslationServiceProvider,TranslationLifecycle}.swift \
+  Notchly/Views/Island/Translator/{TranslationEditor,TranslatorPanel}.swift Notchly/App/TranslationPanelController.swift \
+  Notchly/Translator/TranslationSelection.swift Notchly/App/{AutomaticTranslationController,SelectionTranslationPopup}.swift \
   Tests/*.swift -o "$work/regression"
 "$work/regression"

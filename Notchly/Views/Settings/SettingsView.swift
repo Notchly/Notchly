@@ -7,15 +7,21 @@
 
 import SwiftUI
 
+@MainActor @Observable
+final class SettingsNavigation {
+    var section: SettingsSection = .general
+    var searchText = ""
+}
+
 struct SettingsView: View {
     @ObservedObject var settingsManager: SettingsManager
     @ObservedObject var codexHookIntegrationManager: CodexHookIntegrationManager
     @ObservedObject var claudeHookIntegrationManager: ClaudeHookIntegrationManager
     @ObservedObject var cursorHookIntegrationManager: CursorHookIntegrationManager
     @ObservedObject var lockScreenIdentityManager: LockScreenIdentityManager
+    let translationManager: TranslationManager
+    @Bindable var navigation: SettingsNavigation
     var onTitleChange: (String) -> Void = { _ in }
-    @State private var selectedSection: SettingsSection = .general
-    @State private var searchText = ""
 
     var body: some View {
         NavigationSplitView {
@@ -25,18 +31,18 @@ struct SettingsView: View {
                 }
                 sidebarGroup("Notifications", sections: [.focus, .brightness, .sound, .battery])
                 sidebarGroup("Live Activities", sections: [.music, .codex])
-                sidebarGroup("Notchly", sections: [.about])
+                sidebarGroup("Notchly", sections: [.extensions, .about])
             }
             .listStyle(.sidebar)
-            .searchable(text: $searchText, placement: .sidebar, prompt: "Search")
+            .searchable(text: $navigation.searchText, placement: .sidebar, prompt: "Search")
             .navigationSplitViewColumnWidth(min: 170, ideal: 210, max: 260)
         } detail: {
             if visibleSections.isEmpty {
-                ContentUnavailableView.search(text: searchText)
+                ContentUnavailableView.search(text: navigation.searchText)
                     .navigationTitle("Settings")
             } else {
                 selectedContent
-                    .navigationTitle(selectedSection.rawValue)
+                    .navigationTitle(navigation.section.rawValue)
                     .toolbar {
                         ToolbarItemGroup(placement: .navigation) {
                             Button("Previous Section", systemImage: "chevron.left") {
@@ -53,10 +59,10 @@ struct SettingsView: View {
                             .keyboardShortcut("]")
                             .disabled(visibleSections.count < 2)
                         }
-                        if selectedSection != .about {
+                        if navigation.section != .about && navigation.section != .extensions {
                             ToolbarItem(placement: .primaryAction) {
                                 Button("Reset", action: resetSelectedSection)
-                                    .help("Restore default \(selectedSection.rawValue) settings")
+                                    .help("Restore default \(navigation.section.rawValue) settings")
                             }
                         }
                     }
@@ -64,22 +70,22 @@ struct SettingsView: View {
         }
         .frame(minWidth: 680, minHeight: 460)
         // AppKit-hosted windows don't mirror SwiftUI's navigation title.
-        .onChange(of: visibleSections.isEmpty ? "Settings" : selectedSection.rawValue, initial: true) { _, title in
+        .onChange(of: visibleSections.isEmpty ? "Settings" : navigation.section.rawValue, initial: true) { _, title in
             onTitleChange(title)
         }
         .onChange(of: searchQuery) { _, query in
             let matches = visibleSections
             guard !query.isEmpty, let first = matches.first else { return }
             if let titleMatch = matches.first(where: { $0.rawValue.localizedStandardContains(query) }) {
-                selectedSection = titleMatch
-            } else if !matches.contains(selectedSection) {
-                selectedSection = first
+                navigation.section = titleMatch
+            } else if !matches.contains(navigation.section) {
+                navigation.section = first
             }
         }
     }
 
     private var searchQuery: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var visibleSections: [SettingsSection] {
@@ -92,8 +98,8 @@ struct SettingsView: View {
 
     private var selection: Binding<SettingsSection?> {
         Binding(
-            get: { selectedSection },
-            set: { if let section = $0 { selectedSection = section } }
+            get: { navigation.section },
+            set: { if let section = $0 { navigation.section = section } }
         )
     }
 
@@ -120,7 +126,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var selectedContent: some View {
-        switch selectedSection {
+        switch navigation.section {
         case .general:
             GeneralSettingsView(
                 settingsManager: settingsManager,
@@ -143,6 +149,8 @@ struct SettingsView: View {
                 claudeHookIntegrationManager: claudeHookIntegrationManager,
                 cursorHookIntegrationManager: cursorHookIntegrationManager
             )
+        case .extensions:
+            ExtensionsSettingsView(manager: translationManager)
         case .about:
             AboutSettingsView()
         }
@@ -150,17 +158,17 @@ struct SettingsView: View {
 
     private func moveSelection(by offset: Int) {
         let sections = visibleSections
-        guard let index = sections.firstIndex(of: selectedSection) else {
-            if let first = sections.first { selectedSection = first }
+        guard let index = sections.firstIndex(of: navigation.section) else {
+            if let first = sections.first { navigation.section = first }
             return
         }
-        selectedSection = sections[(index + offset + sections.count) % sections.count]
+        navigation.section = sections[(index + offset + sections.count) % sections.count]
     }
 
     private func resetSelectedSection() {
-        guard visibleSections.contains(selectedSection) else { return }
-        switch selectedSection {
-        case .about:
+        guard visibleSections.contains(navigation.section) else { return }
+        switch navigation.section {
+        case .about, .extensions:
             break
         case .general:
             settingsManager.resetGeneralSettings()

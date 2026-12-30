@@ -10,6 +10,15 @@ flowchart TD
     Delegate --> Env["AppEnvironment"]
     Delegate --> Menu["AppMenuController"]
     Delegate --> Lock["LockScreenStateController"]
+    Delegate --> Services["TranslationServiceProvider"]
+    Services --> Translator["TranslationManager"]
+    Overlay --> Auto["AutomaticTranslationController"]
+    Auto --> Translator
+    Auto --> Selection["SelectionTranslationPopup"]
+    Menu --> Translator
+    Translator --> Store["ModelStore"]
+    Translator --> Llama["LlamaEngine"]
+    Overlay --> Panel["TranslationPanelController"]
     Delegate --> Overlay["SkyLightOverlayController"]
     Env --> Managers["Settings, system status, music and agent managers"]
     Overlay --> Root["LockScreenOverlayRootView"]
@@ -41,6 +50,22 @@ flowchart TD
 `SkyLightOverlayController` hosts the island and the lock-screen player in separate panels. `LockScreenPlayerLayout` keeps the player window clear of the clock and sign-in area. While locked with expanded artwork, `LockScreenWallpaperManager` renders a blurred image off the main thread and checks the track identity before applying it through `NSWorkspace`. `TemporaryWallpaper` records the original URL and display options by display UUID before the first write. It alternates between two generated images and restores only its own selections. Recovery runs on collapse, unlock, app exit, launch and display reconnection. Aerials and unsupported providers use a click-through overlay with transparent regions for native controls.
 
 `LockScreenIdentityManager` requests a temporary change to the profile display through the identity helper. The helper records the original preference before hiding the profile and restores it when the last connection releases its lease. It retries unfinished restoration before accepting a new lease.
+
+## Local translation
+
+`AppEnvironment` owns the built-in Extensions catalog. The `ai-translator` feature has an independent installation state, enable preference and in-memory session. Its [model manifest](../Notchly/Translator/ModelDownload.swift) ships in the app. A user-initiated download stages and verifies weights on the destination volume before an atomic rename. Startup reads file metadata and clears abandoned staging directories. On first use after launch, or if the file changed, the store checks its header, exact length and SHA-256 before handing out the URL.
+
+`TranslationManager` gates menu and Services input before reading it. The explicit Translate Clipboard command and optional double ⌘C shortcut share concealed and transient item filtering with clipboard history. Both reject stale clipboard or session changes. Detection and inference run off the main actor. The coordinator keeps one active request and only the newest pending request, with identity checks on every asynchronous result. `LlamaEngine` forwards cancellation to a serial worker and releases each context after the native call returns. Idle weights unload after 60 seconds or on memory pressure.
+
+Double ⌘C uses the same passive monitors as automatic highlighting. The first Copy records the foreground app, event timestamp and pasteboard change count. A second non-repeating Copy in the same app within 500 ms allows a short wait for a fresh pasteboard write. Accessibility supplies geometry and protected-field checks without requesting selected text. An app with no range geometry can use the original drag, a compact focused field or the pointer. The shortcut leaves the system Copy commands and pasteboard contents intact.
+
+Language detection considers all 17 available languages. On short, uncertain selections the saved pair gives plausible candidates extra weight. The manager resolves the effective target after source detection and before inference. A session override takes priority over the fixed destination in Settings. With neither set, the automatic pair translates in both directions. Other sources use the saved fallback, or the first pair member if the fallback matches the original. Session overrides clear on close. Changing preferences cancels pending work.
+
+`SkyLightOverlayController` positions a nonactivating translator panel over the selected island or on its own. Only the presentation state reaches `DynamicManager`. The login-capable island never receives the session text. An approval suspends the panel and leaves a text-free resume button. `TranslationLifecycle` combines lock, sleep and inactive session events to prevent premature reactivation. See the [translator checks](TRANSLATOR.md) and [engine measurements](../scripts/Translator/README.md).
+
+When enabled, `AutomaticTranslationController` listens for selection gestures using passive event monitors. It waits 400 ms and checks the active app and exclusions before requesting text. `TranslationSelection` reads a bounded range and its geometry on a background executor, checks secure fields and revalidates the focused item. The request is dropped if focus changes, the gesture misses the range or the user continues interacting. Web selections can belong to a parent of the element under the pointer. The reader can combine first and last character bounds. If geometry is still missing, both drag endpoints must lie inside a verified text element. Keyboard selections can use a compact focused input's frame. When only a window shell is accessible, apps offering [Electron’s AXManualAccessibility attribute](https://www.electronjs.org/docs/latest/tutorial/accessibility) can receive a scoped request for the tree. The reader retries once and balances its request on return or cancellation, leaving previously active support alone.
+
+The diagnostic shown in Extensions contains no text, location or app identifiers. `SelectionTranslationPopup` is a nonactivating panel anchored to the selection on its own display. Automatic sessions use the shared engine and copy path. Approvals dismiss them immediately.
 
 ## State Managers
 

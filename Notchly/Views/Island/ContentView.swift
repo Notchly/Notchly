@@ -24,6 +24,7 @@ struct ContentView: View {
     let codexIndicator: CodexIndicatorController
     @ObservedObject var lockScreenOverlayModel: LockScreenOverlayModel
     let animationsEnabled: Bool
+    let resumeTranslation: () -> Void
     let onShelfSelectionChange: (Bool) -> Void
     let onMediaAvailabilityChange: (Bool) -> Void
     let onClosedHeightChange: (CGFloat) -> Void
@@ -115,6 +116,22 @@ struct ContentView: View {
                 .allowsHitTesting(false)
                 .zIndex(10)
             } else {
+                if dynamicManager.translationPresentation == .suspended {
+                    Button(action: resumeTranslation) {
+                        Image(systemName: "character.bubble.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(.black, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Resume translation")
+                    .accessibilityLabel("Resume translation")
+                    .disabled(agentEventManager.currentEvent?.kind == .accessRequest)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.top, 2)
+                    .zIndex(11)
+                }
                 interactiveIsland
                     .overlay(alignment: .bottom) {
                         if status == .closed, activeAgentEvent == nil, !showChargingPop {
@@ -138,7 +155,15 @@ struct ContentView: View {
 
     private var islandViewWithCoreHandlers: some View {
         islandRootView
-        .onChange(of: status == .opened && selectedTool == .shelf && !presentsLockIsland, initial: true) { _, selected in
+        .onChange(of: dynamicManager.translationPresentation) { _, presentation in
+            if presentation == .island {
+                autoExpandMusicTask?.cancel()
+                isPointerInsideIsland = false
+                isHovered = false
+            }
+        }
+        .onChange(of: status == .opened && selectedTool == .shelf && !presentsLockIsland
+                  && !dynamicManager.translationPresentation.visible, initial: true) { _, selected in
             onShelfSelectionChange(selected)
         }
         .onReceive(codexIndicator.dashboardRequests) { selectTool(.agents) }

@@ -4,6 +4,14 @@ import Foundation
 struct Regression {
     @MainActor
     static func main() async throws {
+        try await testModelStore()
+        try await testTranslationManager()
+        try await testTranslationEditor()
+        try await testTranslationService()
+        testTranslationSelection()
+        testSelectionTranslationPopup()
+        try await testAutomaticTranslation()
+        try await testDoubleCopyTranslation()
         testBatterySnapshots()
         testNetworkTransitions()
         testSettingsBounds()

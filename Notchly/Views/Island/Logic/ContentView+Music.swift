@@ -234,6 +234,7 @@ extension ContentView {
     }
 
     func handleMusicAutoExpand(isPlaying: Bool) {
+        guard dynamicManager.translationPresentation != .island else { return }
         guard !isBrowsingTools else { return }
         guard lockScreenOverlayModel.state == .music else { return }
         guard !isAgentAlertBlockingOtherEvents else { return }
