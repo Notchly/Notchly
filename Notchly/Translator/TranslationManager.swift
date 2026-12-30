@@ -57,6 +57,7 @@ final class TranslationManager: ObservableObject {
     }
     typealias Sleep = @Sendable (Duration) async throws -> Void
     typealias Detector = @Sendable (String, [TranslationLanguage]) -> TranslationLanguage?
+    typealias PasteAction = @MainActor (_ translation: String) async -> Bool
 
     let feature = Feature()
     let store: ModelStore
@@ -87,6 +88,11 @@ final class TranslationManager: ObservableObject {
     @Published private(set) var excludedTranslationApps: [String]
     private(set) var selectionBounds: CGRect?
     private var selectionFromDoubleCopy = false
+    private var pasteAction: PasteAction?
+    @Published private var pasteTask: Task<Void, Never>?
+    @Published private(set) var pasteError: String?
+    var isPasting: Bool { pasteTask != nil }
+    var canPaste: Bool { presentation == .selection && stage == .result && pasteAction != nil }
     @Published private(set) var selectionStatus: SelectionStatus = .inactive
     let retrySelectionMonitoring = PassthroughSubject<Void, Never>()
 
@@ -94,7 +100,13 @@ final class TranslationManager: ObservableObject {
         if selectionStatus != status { selectionStatus = status }
     }
     @Published var text = "" {
-        didSet { if text != oldValue { detectedSource = nil; changedInput() } }
+        didSet {
+            if text != oldValue {
+                pasteAction = nil
+                detectedSource = nil
+                changedInput()
+            }
+        }
     }
     @Published var source: TranslationLanguage? {
         didSet { if source != oldValue { detectedSource = nil; changedInput() } }
@@ -325,7 +337,8 @@ final class TranslationManager: ObservableObject {
             unavailableReason == nil && !locked()
     }
 
-    func receiveAutomaticSelection(_ input: String, bounds: CGRect, from bundleID: String, doubleCopy: Bool = false) {
+    func receiveAutomaticSelection(_ input: String, bounds: CGRect, from bundleID: String,
+                                   doubleCopy: Bool = false, paste: PasteAction? = nil) {
         guard acceptsSelection(from: bundleID, doubleCopy: doubleCopy), !bounds.isEmpty, !bounds.isInfinite, !bounds.isNull,
               input.prefix(4001).count <= 4000,
               !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -335,6 +348,7 @@ final class TranslationManager: ObservableObject {
         selectionBounds = bounds
         selectionFromDoubleCopy = doubleCopy
         text = input
+        pasteAction = paste
         translate()
         presentation = .selection
     }
@@ -345,6 +359,8 @@ final class TranslationManager: ObservableObject {
 
     func openSelectionInPanel() {
         guard presentation == .selection, enabled, !blocked, !locked() else { return }
+        cancelPaste()
+        pasteAction = nil
         refreshFullscreen()
         preferredPanel = fullscreen ? .separate : .island
         selectionBounds = nil
@@ -547,6 +563,7 @@ final class TranslationManager: ObservableObject {
 
     private func changedInput() {
         guard sessionID != nil else { return }
+        cancelPaste()
         cancelRequest()
         result = ""
         stage = .editing
@@ -572,8 +589,37 @@ final class TranslationManager: ObservableObject {
     func copyResult() {
         guard stage == .result, presentation.visible, !blocked, !locked() else { return }
         touch()
+        if pasteError != nil { pasteError = nil }
         copied = copy(result)
         copyError = copied ? nil : "Couldn’t write to the clipboard. Try again."
+    }
+
+    func pasteResult() {
+        guard canPaste, !isPasting, let pasteAction, let id = sessionID,
+              enabled, !blocked, !approval, !locked() else { return }
+        touch()
+        copied = false
+        copyError = nil
+        pasteTask = Task { [weak self, result] in
+            guard !Task.isCancelled, self?.sessionID == id else { return }
+            let replaced = await pasteAction(result)
+            guard let self, !Task.isCancelled, sessionID == id else { return }
+            pasteTask = nil
+            if replaced {
+                close()
+            } else {
+                self.pasteAction = nil
+                pasteError = "Couldn’t paste. Use Copy."
+            }
+        }
+    }
+
+    private func cancelPaste() {
+        if let pasteTask {
+            pasteTask.cancel()
+            self.pasteTask = nil
+        }
+        if pasteError != nil { pasteError = nil }
     }
 
     func touch() {
@@ -608,6 +654,8 @@ final class TranslationManager: ObservableObject {
 
     func close() {
         expiry?.cancel()
+        cancelPaste()
+        pasteAction = nil
         cancelRequest()
         if presentation != .closed { presentation = .closed }
         sessionID = nil

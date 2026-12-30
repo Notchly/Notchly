@@ -6,11 +6,40 @@ import Foundation
 nonisolated struct TranslationSelection: Equatable, Sendable {
     let text: String
     let bounds: CGRect
+    var pasteTarget: PasteTarget? = nil
 
     nonisolated enum CopyAnchor: Equatable, Sendable {
         case selection(CGRect)
+        case editable(CGRect, PasteTarget)
         case approximate(CGRect)
         case unavailable
+    }
+
+    // UTF-16 offsets distinguish repeated phrases without reading the rest of the field.
+    fileprivate struct PasteRange: Equatable, Sendable {
+        let selection: NSRange
+        let fieldLength: Int?
+    }
+
+    // AXUIElement has no Sendable conformance. The retained handle is used
+    // only for identity comparison. Every AX operation uses a fresh lookup.
+    nonisolated struct PasteTarget: Equatable, @unchecked Sendable {
+        private let pid: pid_t
+        private let field: AXUIElement
+        fileprivate let range: PasteRange
+
+        fileprivate init(pid: pid_t, field: AXUIElement, range: PasteRange) {
+            self.pid = pid
+            self.field = field
+            self.range = range
+        }
+
+        func matchesLength(of text: String) -> Bool { text.utf16.count == range.selection.length }
+
+        @concurrent
+        func replace(_ original: String, with value: String) async -> Bool {
+            Lookup().replace(self, in: AXUIElementCreateApplication(pid), original: original, with: value)
+        }
     }
 
     /// The caller has already observed a deliberate Copy gesture. Use only
@@ -89,14 +118,37 @@ nonisolated struct TranslationSelection: Equatable, Sendable {
             return node
         }
         var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
+        var pasteAllowed: () -> Bool = {
+            guard AXIsProcessTrusted(), let session = CGSessionCopyCurrentDictionary() as? [String: Any] else {
+                return false
+            }
+            return session[kCGSessionOnConsoleKey as String] as? Bool == true
+                && session[kCGSessionLoginDoneKey as String] as? Bool == true
+                && session["CGSSessionScreenIsLocked"] as? Bool != true
+        }
+        var processID: (AXUIElement) -> pid_t? = { element in
+            var pid: pid_t = 0
+            return AXUIElementGetPid(element, &pid) == .success ? pid : nil
+        }
+        var writable: (AXUIElement) -> Bool = { field in
+            var flag = DarwinBoolean(false)
+            return AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &flag) == .success
+                && flag.boolValue
+        }
+        var writeSelection: (AXUIElement, String) -> Bool = { field, value in
+            guard !Task.isCancelled else { return false }
+            return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, value as CFString) == .success
+        }
         private var deadline = ContinuousClock.now + .milliseconds(300)
         private var active: Bool { !Task.isCancelled && ContinuousClock.now < deadline }
         private let privacy = [kAXRoleAttribute, kAXSubroleAttribute, "AXProtectedContent", "AXIsPassword"]
         private let ranges = [kAXSelectedTextRangeAttribute, kAXSelectedTextRangesAttribute, kAXSelectedTextMarkerRangeAttribute]
+        private let editor = [kAXEnabledAttribute, kAXNumberOfCharactersAttribute, "AXEditable"]
 
         private struct Node {
             let element: AXUIElement
             let values: Values
+            var checkedAncestors = false
         }
 
         // Electron may expose only the window shell until a client requests
@@ -168,10 +220,18 @@ nonisolated struct TranslationSelection: Equatable, Sendable {
 
             guard active, !secureInput(), focus(in: app) == initial, active, !secureInput() else { return nil }
             if let (node, range) = target {
-                guard let values = fetch(node.element, privacy + ranges), permitsText(values),
+                guard let values = fetch(node.element, privacy + ranges + editor), permitsText(values),
                       !multipleSelections(values), let after = values[range.attribute],
                       CFEqual(after, range.identity), active, !secureInput() else { return nil }
-                if let rect = range.bounds, usable(rect) { return .selection(rect) }
+                // Some editors expose the selected range but omit its screen
+                // rectangle. The focused field can still anchor a verified edit.
+                let exact = range.bounds.flatMap { usable($0) ? $0 : nil }
+                if let rect = exact ?? fallbackBounds(node.values, near: points) {
+                    let target = pasteTarget(node, values: values, app: app, focus: initial)
+                    guard active, !secureInput() else { return nil }
+                    if let target { return .editable(rect, target) }
+                    if let exact { return .selection(exact) }
+                }
             }
             // Copy supplies the actual text independently. A recent drag can
             // still locate it in apps exposing only a window shell.
@@ -221,15 +281,20 @@ nonisolated struct TranslationSelection: Equatable, Sendable {
             return selectedTextOnly(textOnly, app: app, initial: initial)
         }
 
-        private func lineage(_ start: AXUIElement?) -> [Node]? {
+        private func lineage(_ start: AXUIElement?, forPaste: Bool = false) -> [Node]? {
             guard var node = start else { return [] }
             let metadata = privacy + ranges + [kAXParentAttribute, kAXEditableAncestorAttribute,
                                                kAXHighestEditableAncestorAttribute, kAXPositionAttribute, kAXSizeAttribute]
             var result: [Node] = []
             for _ in 0..<12 {
-                guard active, let values = fetch(node, metadata), permitsText(values) else { return nil }
+                let keys = forPaste && result.isEmpty ? metadata + editor : metadata
+                guard active, let values = fetch(node, keys), permitsText(values) else { return nil }
                 let role = values[kAXRoleAttribute] as? String
-                if role == kAXWindowRole || role == kAXApplicationRole { break }
+                if role == kAXWindowRole || role == kAXApplicationRole {
+                    // A broken or truncated chain can never authorize a write.
+                    for index in result.indices { result[index].checkedAncestors = true }
+                    break
+                }
                 for name in [kAXEditableAncestorAttribute, kAXHighestEditableAncestorAttribute] {
                     guard let owner = element(values[name]), !CFEqual(node, owner) else { continue }
                     guard active, let info = fetch(owner, privacy), permitsText(info) else { return nil }
@@ -276,10 +341,68 @@ nonisolated struct TranslationSelection: Equatable, Sendable {
                 !isMarker(values[kAXSelectedTextMarkerRangeAttribute])
         }
 
+        private func pasteRange(_ values: Values) -> PasteRange? {
+            // AX returns per-attribute errors for unsupported optional keys.
+            // Other failures must not be interpreted as permission to edit.
+            func absent(_ value: AnyObject?) -> Bool {
+                guard let value, !(value is NSNull) else { return true }
+                var error = AXError.success
+                return CFGetTypeID(value) == AXValueGetTypeID()
+                    && AXValueGetValue(value as! AXValue, .axError, &error)
+                    && (error == .attributeUnsupported || error == .noValue)
+            }
+            guard permitsText(values), let role = values[kAXRoleAttribute] as? String,
+                  role == kAXTextFieldRole || role == kAXTextAreaRole,
+                  values[kAXEnabledAttribute] as? Bool == true || absent(values[kAXEnabledAttribute]),
+                  values["AXEditable"] as? Bool == true || absent(values["AXEditable"]) else { return nil }
+
+            // Accept either native range attribute. When both are present they
+            // must agree on exactly one nonempty selection.
+            let single = values[kAXSelectedTextRangeAttribute]
+            var selected = nativeRange(single)
+            guard selected != nil || absent(single) else { return nil }
+            if !absent(values[kAXSelectedTextRangesAttribute]) {
+                guard let ranges = values[kAXSelectedTextRangesAttribute] as? [AnyObject],
+                      ranges.count == 1, let only = nativeRange(ranges.first) else { return nil }
+                if let selected, selected.location != only.location || selected.length != only.length { return nil }
+                selected = only
+            }
+            guard let selected, valid(selected) else { return nil }
+            let range = NSRange(location: selected.location, length: selected.length)
+            let count = values[kAXNumberOfCharactersAttribute]
+            if absent(count) { return PasteRange(selection: range, fieldLength: nil) }
+            guard let length = count as? Int, range.upperBound <= length else { return nil }
+            return PasteRange(selection: range, fieldLength: length)
+        }
+
+        private func pasteTarget(_ node: Node, values: Values, app: AXUIElement, focus: Focus) -> PasteTarget? {
+            guard node.checkedAncestors, focus.element == node.element, let range = pasteRange(values),
+                  let pid = processID(app), pid > 1, pid != getpid(), processID(node.element) == pid,
+                  active, !secureInput(), pasteAllowed(), writable(node.element), active else { return nil }
+            return PasteTarget(pid: pid, field: node.element, range: range)
+        }
+
+        func replace(_ target: PasteTarget, in app: AXUIElement, original: String, with value: String) -> Bool {
+            guard active, !secureInput(), target.matchesLength(of: original),
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pasteAllowed(),
+                  let initial = focus(in: app), let field = initial.element,
+                  let node = lineage(field, forPaste: true)?.first,
+                  pasteTarget(node, values: node.values, app: app, focus: initial) == target,
+                  active, !secureInput(), focus(in: app) == initial, active, !secureInput(),
+                  let values = fetch(field, privacy + ranges + editor + [kAXSelectedTextAttribute]),
+                  pasteRange(values) == target.range,
+                  let text = values[kAXSelectedTextAttribute] as? String, text.utf16.elementsEqual(original.utf16),
+                  active, focus(in: app) == initial, pasteAllowed(), !secureInput(), active,
+                  let latest = fetch(field, privacy + ranges + editor), pasteRange(latest) == target.range,
+                  active, !secureInput() else { return false }
+            // Write the selection only, once. A timeout can follow a successful write.
+            return writeSelection(field, value)
+        }
+
         private func snapshot(_ node: Node, range: RangeInfo, bounds: CGRect,
                               app: AXUIElement, initial: Focus) -> TranslationSelection? {
             guard active, !secureInput(), focus(in: app) == initial, active, !secureInput(),
-                  let values = fetch(node.element, privacy + ranges + [kAXSelectedTextAttribute]),
+                  let values = fetch(node.element, privacy + ranges + editor + [kAXSelectedTextAttribute]),
                   permitsText(values), !multipleSelections(values), let after = values[range.attribute],
                   CFEqual(after, range.identity), active, !secureInput() else { return nil }
             var text = values[kAXSelectedTextAttribute] as? String
@@ -287,7 +410,11 @@ nonisolated struct TranslationSelection: Equatable, Sendable {
                 text = query(node.element, range.stringAttribute, range.parameter) as? String
             }
             guard let text, active, !secureInput() else { return nil }
-            return validated(text: text, length: range.length, bounds: bounds)
+            guard var selection = validated(text: text, length: range.length, bounds: bounds) else { return nil }
+            if let target = pasteTarget(node, values: values, app: app, focus: initial), target.matchesLength(of: text) {
+                selection.pasteTarget = target
+            }
+            return active && !secureInput() ? selection : nil
         }
 
         private func selectedTextOnly(_ candidates: [(Node, CGRect)], app: AXUIElement,

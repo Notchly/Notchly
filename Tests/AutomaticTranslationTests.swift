@@ -145,6 +145,9 @@ func testAutomaticTranslation() async throws {
     precondition(manager.selectionStatus == .selected)
     precondition(manager.text == sample.text && manager.result == "translated Selected text" && copies.isEmpty)
     precondition(manager.effectiveTarget == .de)
+    precondition(!manager.canPaste)
+    manager.pasteResult()
+    precondition(!manager.isPasting)
     manager.copyResult()
     precondition(copies == [manager.result])
     manager.openSelectionInPanel()
@@ -153,6 +156,57 @@ func testAutomaticTranslation() async throws {
     precondition(manager.text == sample.text && manager.presentation == .island)
     manager.close()
     precondition(monitoring)
+
+    // A verified partial selection supports Paste. Changing to another
+    // process with the same bundle ID must prevent even attempting the write.
+    trigger.schedule()
+    try await wait { await reader.requests == 4 }
+    await reader.reply(TranslationSelection(text: "Hello", bounds: bounds, pasteTarget: syntheticPasteTarget(location: 12)))
+    try await wait { manager.stage == .result }
+    precondition(manager.canPaste)
+    focused = .init(pid: 456, bundleID: source.bundleID)
+    manager.pasteResult()
+    try await wait { !manager.isPasting }
+    precondition(manager.pasteError != nil && !manager.canPaste && manager.result == "translated Hello")
+    manager.copyResult()
+    precondition(copies == ["translated Selected text", "translated Hello"] && manager.pasteError == nil)
+    focused = source
+
+    var pastes: [String] = []
+    manager.receiveAutomaticSelection("Entire field", bounds: bounds, from: source.bundleID) { value in
+        pastes.append(value)
+        return true
+    }
+    precondition(!manager.canPaste && manager.pasteError == nil)
+    try await wait { manager.canPaste }
+    manager.chooseTarget(.fr)
+    manager.translate()
+    try await wait { manager.canPaste }
+    manager.pasteResult()
+    manager.pasteResult()
+    try await wait { manager.presentation == .closed }
+    precondition(pastes == ["translated Entire field"] && copies.count == 2)
+    precondition(!manager.isPasting && !manager.canPaste && manager.text.isEmpty && manager.result.isEmpty)
+
+    // A slow AX reply cannot close a new popup or leak a target to the editor.
+    var reply: CheckedContinuation<Bool, Never>?
+    manager.receiveAutomaticSelection("First field", bounds: bounds, from: source.bundleID) { _ in
+        await withCheckedContinuation { reply = $0 }
+    }
+    try await wait { manager.canPaste }
+    manager.pasteResult()
+    try await wait { reply != nil }
+    manager.receiveAutomaticSelection("Next field", bounds: bounds, from: source.bundleID) { _ in
+        preconditionFailure("Reused a paste target after opening the editor")
+    }
+    reply?.resume(returning: true)
+    try await wait { manager.canPaste }
+    precondition(!manager.isPasting && manager.text == "Next field")
+    manager.openSelectionInPanel()
+    manager.pasteResult()
+    precondition(!manager.canPaste && !manager.isPasting && manager.presentation == .island)
+    manager.close()
+
     manager.receiveAutomaticSelection("Before approval", bounds: bounds, from: source.bundleID)
     manager.setApproval(true)
     precondition(!monitoring && manager.sessionID == nil && manager.text.isEmpty)
@@ -174,7 +228,7 @@ func testAutomaticTranslation() async throws {
     try await wait { !manager.isRemoving }
     precondition(!monitoring && !manager.autoTranslateSelection && manager.excludedTranslationApps.isEmpty)
     precondition(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
-    print("Automatic translation opt-in, debounce, exclusion, stale reads, copy, priority and cleanup passed.")
+    print("Automatic translation opt-in, debounce, exclusion, stale reads, copy, paste, priority and cleanup passed.")
 }
 
 /// Drive the passive event handler directly. No global monitor, live app,
@@ -332,6 +386,19 @@ func testDoubleCopyTranslation() async throws {
     try await Task.sleep(for: .milliseconds(100))
     precondition(!monitoring && manager.sessionID == nil && anchorReads == priorReads)
     manager.setBlocked(false)
+    location = .editable(bounds, syntheticPasteTarget(location: 8))
+    press(12)
+    write(original) // The fresh copy does not match the length of the selected phrase.
+    press(12.1)
+    try await wait { manager.stage == .result }
+    precondition(!manager.canPaste)
+    press(13)
+    write("Hello")
+    press(13.1)
+    try await wait { manager.stage == .result }
+    precondition(manager.canPaste && manager.selectionBounds == bounds && board.string(forType: .string) == "Hello")
+    manager.setTranslateOnDoubleCopy(false)
+    precondition(!manager.canPaste && manager.presentation == .closed)
     manager.uninstall()
     try await wait { !manager.isRemoving }
     precondition(!monitoring && !manager.translateOnDoubleCopy)

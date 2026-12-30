@@ -43,6 +43,14 @@ When an app reports a stable selection without its exact position, Notchly can p
 
 If no bubble appears, check the last selection status under **Settings → Extensions**. **Check Again** restarts selection monitoring. If you have multiple builds, use **Show Running App in Finder** to verify which copy needs Accessibility access. For apps that omit selection information, use Services, **Translate Clipboard…** or manual input. Notchly skips protected fields, secure input, excluded apps, selections without letters and selections exceeding the input limit. Other sensitive text can still be translated when selected. The automatic reader never sends a Copy command or reads clipboard contents.
 
+## Expand a translation or paste it back
+
+In the popup from automatic translation or double ⌘C, click the diagonal arrows beside **Close** for more reading space. Click again to return to the compact view.
+
+Highlight a word or passage in an editable field, or press **⌘A** to select everything. Review the translation and click **Paste** beside **Copy**. Notchly checks that the original field still has focus and the same text is selected at the same position. Paste replaces only that selection, closes the popup and leaves the surrounding text and clipboard unchanged.
+
+Use **Copy** for read-only pages or apps that cannot expose a single writable selection through Accessibility. If the app rejects a paste, you can still copy the translation.
+
 ## Limits and privacy
 
 - Each session starts with automatic source detection. Auto requires four letters, or two for Chinese, Japanese and Korean. Both Chinese scripts are recognized as Chinese. For short ambiguous selections, the configured pair helps rank plausible matches. You can correct either language in the popup. Uncertain detections and identical languages offer a choice before running the model.
@@ -85,5 +93,7 @@ Use a test account with synthetic text. Repeat on the oldest supported macOS and
 | T15 | Try nested web content, an Electron editor and keyboard selection. Switch apps during a delayed lookup and check for no stale popup. |
 | T16 | Turn off clipboard history. Copy plain text in an app with no selection support and use Translate Clipboard in full screen. Verify the input stays on the clipboard, then check a concealed copy is rejected. |
 | T17 | Enable only double ⌘C. Check ordinary Copy, held C, two taps within 0.5 seconds, an intervening key, switching apps and unchanged or protected copies. Test mouse and keyboard selections in native and web editors, including on an external display. Check the original copy and keyboard focus are preserved. |
+| T18 | Expand and collapse a long result near each display edge. Check that the popup stays on screen and the source keeps focus. Repeat with Reduce Motion on. |
+| T19 | In TextEdit, select the second occurrence of a repeated phrase after an emoji. Try both popup triggers. Check Paste replaces just that occurrence, closes the popup and preserves the clipboard. Repeat with ⌘A. Check a read-only page offers Copy only. |
 
 Before distribution, verify the production signature, update path, lock screen, battery, music and agent notifications. Score every language pair with a bilingual reviewer and check memory in Instruments on the target hardware.

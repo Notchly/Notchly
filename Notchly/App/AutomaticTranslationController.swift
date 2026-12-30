@@ -294,8 +294,7 @@ final class SelectionTranslationTrigger {
                 manager.reportSelectionStatus(.unavailableSelection)
                 return
             }
-            manager.reportSelectionStatus(.selected)
-            manager.receiveAutomaticSelection(selected.text, bounds: selected.bounds, from: app.bundleID)
+            present(selected, from: app, doubleCopy: false)
         }
     }
 
@@ -327,7 +326,11 @@ final class SelectionTranslationTrigger {
             let location = await anchor(app.pid, points)
             guard canFinishCopy(in: app) else { return }
             let bounds: CGRect
+            var pasteTarget: TranslationSelection.PasteTarget?
             switch location {
+            case .editable(let rect, let target):
+                bounds = rect
+                pasteTarget = target
             case .selection(let rect), .approximate(let rect): bounds = rect
             case .unavailable:
                 let pointer = pointerLocation()
@@ -345,9 +348,25 @@ final class SelectionTranslationTrigger {
                 return
             }
             guard canFinishCopy(in: app), board.changeCount == change else { return }
-            manager.reportSelectionStatus(.selected)
-            manager.receiveAutomaticSelection(text, bounds: bounds, from: app.bundleID, doubleCopy: true)
+            present(TranslationSelection(text: text, bounds: bounds, pasteTarget: pasteTarget),
+                    from: app, doubleCopy: true)
         }
+    }
+
+    private func present(_ selection: TranslationSelection, from app: Source, doubleCopy: Bool) {
+        let text = selection.text
+        var paste: TranslationManager.PasteAction?
+        if let target = selection.pasteTarget, target.matchesLength(of: text) {
+            // Keep the original field for this popup only. A matching clipboard
+            // length is a hint, never permission to write without rechecking.
+            paste = { [source] translation in
+                guard source() == app else { return false }
+                return await target.replace(text, with: translation)
+            }
+        }
+        manager.reportSelectionStatus(.selected)
+        manager.receiveAutomaticSelection(text, bounds: selection.bounds, from: app.bundleID,
+                                          doubleCopy: doubleCopy, paste: paste)
     }
 
     private func canFinishCopy(in app: Source) -> Bool {

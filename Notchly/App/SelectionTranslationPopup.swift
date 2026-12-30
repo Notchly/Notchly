@@ -4,9 +4,18 @@ import SwiftUI
 /// pointer on the selection even when the bubble hits a screen edge.
 struct SelectionTranslationPlacement {
     let frame: CGRect
+    let expandedFrame: CGRect
     let above: Bool
     let pointerX: CGFloat
     static let pointerHeight: CGFloat = 8
+
+    // AppKit interpolates the panel's origin and width together. Counter its
+    // horizontal movement so the tip stays on the selection during a resize.
+    func pointerX(forWidth width: CGFloat) -> CGFloat {
+        guard expandedFrame.width > frame.width else { return pointerX }
+        let progress = (width - frame.width) / (expandedFrame.width - frame.width)
+        return pointerX + (frame.minX - expandedFrame.minX) * progress
+    }
 
     init?(bounds: CGRect, primaryTop: CGFloat, visibleFrames: [CGRect]) {
         guard !bounds.isInfinite, bounds.minX.isFinite, bounds.maxX.isFinite, bounds.minY.isFinite, bounds.maxY.isFinite,
@@ -28,10 +37,19 @@ struct SelectionTranslationPlacement {
         let up = area.maxY - anchor.maxY - gap
         let down = anchor.minY - area.minY - gap
         above = up >= height || up >= down
-        let x = min(max(area.minX, anchor.midX - width / 2), area.maxX - width)
+        func leftEdge(_ width: CGFloat) -> CGFloat {
+            min(max(area.minX, anchor.midX - width / 2), area.maxX - width)
+        }
+        let x = leftEdge(width)
         let y = above ? anchor.maxY + gap : anchor.minY - gap - height
         frame = CGRect(x: x, y: min(max(area.minY, y), area.maxY - height), width: width, height: height)
         pointerX = min(max(24, anchor.midX - x), width - 24)
+
+        // Grow away from the selection, on the same display and same side.
+        let wide = min(area.width, 520)
+        let tall = min(above ? area.maxY - frame.minY : frame.maxY - area.minY, 360)
+        expandedFrame = CGRect(x: leftEdge(wide), y: above ? frame.minY : frame.maxY - tall,
+                               width: wide, height: tall)
     }
 }
 
@@ -70,8 +88,11 @@ final class SelectionTranslationPopup {
         panel.level = .popUpMenu
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
         panel.title = "Selection Translation"
-        let host = SelectionHost(rootView: SelectionCard(manager: manager, placement: placement))
+        let host = SelectionHost(rootView: SelectionCard(manager: manager, placement: placement) { [weak panel] target in
+            panel?.resize(to: target)
+        })
         host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
         panel.contentView = host
         self.window = panel
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -120,6 +141,23 @@ final class SelectionTranslationPopup {
 private final class SelectionPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    func resize(to target: CGRect) {
+        guard !ignoresMouseEvents else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            setFrame(target, display: true)
+            invalidateShadow()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().setFrame(target, display: true)
+        } completionHandler: { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in self.invalidateShadow() }
+        }
+    }
 }
 
 private final class SelectionHost: NSHostingView<SelectionCard> {
@@ -129,8 +167,10 @@ private final class SelectionHost: NSHostingView<SelectionCard> {
 private struct SelectionCard: View {
     @ObservedObject var manager: TranslationManager
     let placement: SelectionTranslationPlacement
+    let resize: (CGRect) -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var choosing: LanguageSide?
+    @State private var expanded = false
 
     private enum LanguageSide { case source, target }
     private var original: TranslationLanguage? { manager.source ?? manager.detectedSource }
@@ -148,15 +188,20 @@ private struct SelectionCard: View {
     }
 
     var body: some View {
-        let shape = SelectionBubble(above: placement.above, pointerX: placement.pointerX)
+        let shape = SelectionBubble(placement: placement)
         let compact = placement.frame.height < 150
         VStack(spacing: compact ? 4 : 6) {
             HStack(spacing: 6) {
-                Image(systemName: "character.bubble.fill").foregroundStyle(.secondary)
+                if placement.frame.width >= 300 {
+                    Image(systemName: "character.bubble.fill").foregroundStyle(.secondary)
+                }
                 languageButton(.source, language: original)
                 Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
                 languageButton(.target, language: destination)
                 Spacer(minLength: 0)
+                if placement.expandedFrame != placement.frame {
+                    expandButton
+                }
                 Button(action: manager.close) {
                     Label("Close Translation", systemImage: "xmark.circle.fill")
                         .labelStyle(.iconOnly)
@@ -175,27 +220,13 @@ private struct SelectionCard: View {
                 else { content }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            HStack {
-                Button("Open Translator", action: manager.openSelectionInPanel)
-                    .buttonStyle(.link)
-                Spacer(minLength: 0)
-                if languageChoice != nil {
-                    Label("Scroll", systemImage: "arrow.up.and.down")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if manager.stage == .result {
-                    if manager.copyError != nil {
-                        Text("Copy failed").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Button(action: manager.copyResult) {
-                        Label(manager.copied ? "Copied" : "Copy", systemImage: manager.copied ? "checkmark" : "doc.on.doc")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .help(manager.copyError ?? "Copy Translation")
-                }
+            if manager.stage == .result, languageChoice == nil, let error = actionError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .controlSize(.small)
-            .frame(height: 24)
+            actions
         }
         .padding(.horizontal, 14)
         .padding(.vertical, compact ? 6 : 9)
@@ -207,6 +238,66 @@ private struct SelectionCard: View {
         .overlay { shape.stroke(.separator, lineWidth: 0.75).allowsHitTesting(false) }
         .environment(\.appearsActive, true)
         .privacySensitive()
+    }
+
+    private var expandButton: some View {
+        let title = expanded ? "Collapse Translation" : "Expand Translation"
+        return Button {
+            manager.touch()
+            expanded.toggle()
+            resize(expanded ? placement.expandedFrame : placement.frame)
+        } label: {
+            Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    private var actionError: String? {
+        if manager.copyError != nil { return "Copy failed" }
+        return manager.pasteError
+    }
+
+    private var actions: some View {
+        HStack(spacing: 6) {
+            Button(action: manager.openSelectionInPanel) {
+                ViewThatFits(in: .horizontal) {
+                    Text("Open Translator").fixedSize()
+                    Image(systemName: "arrow.up.right.square").frame(width: 24, height: 24)
+                }
+            }
+            .buttonStyle(.link)
+            .accessibilityLabel("Open Translator")
+            .help("Open Translator")
+            Spacer(minLength: 0)
+            if languageChoice != nil {
+                Label("Scroll", systemImage: "arrow.up.and.down")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if manager.stage == .result {
+                Button(action: manager.copyResult) {
+                    Label(manager.copied ? "Copied" : "Copy", systemImage: manager.copied ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
+                .help(manager.copyError ?? "Copy Translation")
+                if manager.canPaste {
+                    Button(action: manager.pasteResult) {
+                        Label(manager.isPasting ? "Pasting…" : "Paste", systemImage: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+                    .disabled(manager.isPasting)
+                    .help("Replace the selected text with this translation")
+                }
+            }
+        }
+        .controlSize(.small)
+        .lineLimit(1)
+        .frame(height: 24)
     }
 
     private func languageButton(_ side: LanguageSide, language: TranslationLanguage?) -> some View {
@@ -300,6 +391,7 @@ private struct SelectionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .padding(.vertical, placement.frame.height < 150 ? 5 : 0)
         case .failed(let reason):
             Text(verbatim: reason).foregroundStyle(.secondary)
         case .incomplete:
@@ -311,10 +403,10 @@ private struct SelectionCard: View {
 }
 
 private struct SelectionBubble: Shape {
-    let above: Bool
-    let pointerX: CGFloat
+    let placement: SelectionTranslationPlacement
 
     func path(in rect: CGRect) -> Path {
+        let pointerX = placement.pointerX(forWidth: rect.width)
         let edge = rect.height - SelectionTranslationPlacement.pointerHeight
         let radius: CGFloat = 16
         let width = rect.width
@@ -332,6 +424,6 @@ private struct SelectionBubble: Shape {
         path.addLine(to: CGPoint(x: 0, y: radius))
         path.addQuadCurve(to: CGPoint(x: radius, y: 0), control: .zero)
         path.closeSubpath()
-        return above ? path : path.applying(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.height))
+        return placement.above ? path : path.applying(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.height))
     }
 }

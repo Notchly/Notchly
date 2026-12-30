@@ -35,6 +35,40 @@ func testSelectionTranslationPopup() {
     precondition(place(selection.offsetBy(dx: 8000, dy: 0)) == nil)
     precondition(place(.null) == nil && place(.infinite) == nil && place(.zero) == nil)
 
+    // Neither edge-clamping nor an intermediate animation frame should move
+    // the tip away from the original point on the selection.
+    func checkExpansion(_ placement: Placement, on screen: CGRect) {
+        let small = placement.frame
+        let large = placement.expandedFrame
+        precondition(screen.insetBy(dx: 8, dy: 8).contains(large))
+        precondition(large.contains(small))
+        precondition(placement.above ? small.minY == large.minY : small.maxY == large.maxY)
+        for progress: CGFloat in [0, 0.25, 0.5, 0.75, 1] {
+            let width = small.width + (large.width - small.width) * progress
+            let x = small.minX + (large.minX - small.minX) * progress
+            let pointer = placement.pointerX(forWidth: width)
+            precondition(pointer >= 24 && pointer <= width - 24)
+            precondition(abs(x + pointer - (small.minX + placement.pointerX)) < 0.001)
+        }
+    }
+    for placement in [center, nearTop, lowerLeft, place(CGRect(x: 180, y: 460, width: 18, height: 20))!] {
+        checkExpansion(placement, on: visible)
+    }
+    checkExpansion(second, on: external)
+    checkExpansion(spanning, on: external)
+    precondition(center.expandedFrame.width > center.frame.width && center.expandedFrame.height > center.frame.height)
+    precondition(center.expandedFrame.maxY == visible.maxY - 8)
+    let narrow = CGRect(x: 0, y: 0, width: 272, height: 620)
+    let tall = Placement(bounds: CGRect(x: 96, y: 450, width: 20, height: 22),
+                         primaryTop: narrow.maxY, visibleFrames: [narrow])!
+    checkExpansion(tall, on: narrow)
+    precondition(tall.expandedFrame.width == tall.frame.width && tall.expandedFrame.height > tall.frame.height)
+    let tiny = CGRect(x: 0, y: 0, width: 272, height: 136)
+    let constrained = Placement(bounds: CGRect(x: 96, y: 54, width: 20, height: 22),
+                                primaryTop: tiny.maxY, visibleFrames: [tiny])!
+    checkExpansion(constrained, on: tiny)
+    precondition(constrained.frame == constrained.expandedFrame)
+
     // Intercept presentation to check panel lifecycle without showing a window.
     _ = NSApplication.shared
     guard let screen = NSScreen.screens.first, !isScreenLocked() else { return }
@@ -63,5 +97,5 @@ func testSelectionTranslationPopup() {
     popup.dismiss(animated: true)
     popup.dismiss(animated: false)
     precondition(presented[1].contentView == nil)
-    print("Selection translation placement, nonactivating panels and immediate privacy cleanup passed.")
+    print("Selection translation placement, anchored expansion, nonactivating panels and immediate privacy cleanup passed.")
 }
