@@ -15,9 +15,9 @@
 		B12345000000000000000020 /* TranslationManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000016 /* TranslationManagerTests.swift */; };
 		B12345000000000000000021 /* TranslationEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000017 /* TranslationEditorTests.swift */; };
 		B12345000000000000000022 /* TranslationServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000018 /* TranslationServiceTests.swift */; };
-		B12345000000000000000043 /* AutomaticTranslationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000033 /* AutomaticTranslationTests.swift */; };
-		B12345000000000000000042 /* SelectionTranslationPopupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000032 /* SelectionTranslationPopupTests.swift */; };
 		B12345000000000000000041 /* TranslationSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000031 /* TranslationSelectionTests.swift */; };
+		B12345000000000000000042 /* SelectionTranslationPopupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000032 /* SelectionTranslationPopupTests.swift */; };
+		B12345000000000000000043 /* AutomaticTranslationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12345000000000000000033 /* AutomaticTranslationTests.swift */; };
 		CE09F2B32F7D845B0088ADC6 /* SkyLightWindow in Frameworks */ = {isa = PBXBuildFile; productRef = CE09F2B22F7D845B0088ADC6 /* SkyLightWindow */; };
 		CE30A0C22F71B03C006A3998 /* MediaRemoteAdapter in Frameworks */ = {isa = PBXBuildFile; productRef = CE30A0C12F71B03C006A3998 /* MediaRemoteAdapter */; };
 		CE30A0FE2F740A96006A3998 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = CE30A0FD2F740A96006A3998 /* Sparkle */; };
@@ -77,9 +77,9 @@
 		B12345000000000000000016 /* TranslationManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationManagerTests.swift; sourceTree = "<group>"; };
 		B12345000000000000000017 /* TranslationEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationEditorTests.swift; sourceTree = "<group>"; };
 		B12345000000000000000018 /* TranslationServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationServiceTests.swift; sourceTree = "<group>"; };
-		B12345000000000000000033 /* AutomaticTranslationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticTranslationTests.swift; sourceTree = "<group>"; };
-		B12345000000000000000032 /* SelectionTranslationPopupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionTranslationPopupTests.swift; sourceTree = "<group>"; };
 		B12345000000000000000031 /* TranslationSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationSelectionTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000032 /* SelectionTranslationPopupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionTranslationPopupTests.swift; sourceTree = "<group>"; };
+		B12345000000000000000033 /* AutomaticTranslationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticTranslationTests.swift; sourceTree = "<group>"; };
 		CE30A0B52F71A7F8006A3998 /* MediaRemote.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MediaRemote.framework; path = ../../../../System/Library/PrivateFrameworks/MediaRemote.framework; sourceTree = "<group>"; };
 		CE5CF1002F7F000100B82701 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		CEDD2D692F6772D000574141 /* Notchly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Notchly.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -591,7 +591,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 9M69D4JTGX;
 				ENABLE_APP_INTENTS_METADATA_GENERATION = NO;
@@ -627,7 +627,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
-				MARKETING_VERSION = 1.2.3;
+				MARKETING_VERSION = 2.0.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -663,7 +663,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 9M69D4JTGX;
 				ENABLE_APP_INTENTS_METADATA_GENERATION = NO;
@@ -699,7 +699,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
-				MARKETING_VERSION = 1.2.3;
+				MARKETING_VERSION = 2.0.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",

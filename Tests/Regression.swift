@@ -4,6 +4,7 @@ import Foundation
 struct Regression {
     @MainActor
     static func main() async throws {
+        testWhatsNew()
         try await testModelStore()
         try await testTranslationManager()
         try await testTranslationEditor()

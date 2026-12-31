@@ -14,7 +14,7 @@ struct WhatsNewView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 26) {
                     VStack(spacing: 8) {
                         Image(nsImage: NSApp.applicationIconImage)
                             .resizable()
@@ -26,28 +26,20 @@ struct WhatsNewView: View {
                     }
                     .frame(maxWidth: .infinity)
 
-                    ForEach(release.features) { feature in
-                        HStack(alignment: .top, spacing: 16) {
-                            Image(systemName: feature.symbolName)
-                                .font(.title)
-                                .foregroundStyle(.tint)
-                                .frame(width: 32)
-                                .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(feature.title)
-                                    .font(.headline)
-                                Text(feature.description)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                    ForEach(release.sections, id: \.title) { section in
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text(section.title)
+                                .font(.title3.bold())
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(section.features, id: \.title) { feature in
+                                featureRow(feature)
                             }
                         }
-                        .accessibilityElement(children: .combine)
                     }
                 }
-                .frame(maxWidth: 500, alignment: .leading)
+                .frame(maxWidth: 540, alignment: .leading)
                 .padding(.horizontal, 32)
-                .padding(.vertical, 20)
+                .padding(.vertical, 24)
             }
 
             Divider()
@@ -59,17 +51,24 @@ struct WhatsNewView: View {
         }
         .frame(minWidth: 400, minHeight: 360)
     }
-}
 
-private extension WhatsNewRelease.Feature {
-    var symbolName: String {
-        switch id {
-        case "network-status": "wifi"
-        case "personal-hotspot": "personalhotspot"
-        case "network-transitions": "waveform"
-        case "network-setting": "switch.2"
-        case "reliability": "checkmark.seal"
-        default: "sparkles"
+    private func featureRow(_ feature: WhatsNewRelease.Feature) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: feature.symbolName)
+                .font(.title2)
+                .foregroundStyle(.tint)
+                .frame(width: 34, height: 34)
+                .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(feature.title)
+                    .font(.headline)
+                Text(feature.description)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .accessibilityElement(children: .combine)
     }
 }

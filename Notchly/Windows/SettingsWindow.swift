@@ -9,8 +9,8 @@ import SwiftUI
 import AppKit
 
 @MainActor
-final class SettingsWindow: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+final class SettingsWindow: NSObject, NSWindowDelegate, MenuBarWindowController {
+    private(set) var window: NSWindow?
     private let settingsManager: SettingsManager
     private let codexHookIntegrationManager: CodexHookIntegrationManager
     private let claudeHookIntegrationManager: ClaudeHookIntegrationManager
@@ -45,24 +45,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func show() {
         settingsManager.refreshLaunchAtLoginStatus()
 
-        let window = window ?? makeWindow()
-        self.window = window
-        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-        if window.isMiniaturized { window.deminiaturize(nil) }
-
-        // Let the status menu finish tracking and the activation policy change
-        // take effect. A close or minimize in the meantime must win.
-        DispatchQueue.main.async { [weak self, weak window] in
-            guard let window, self?.window === window,
-                  !NSApp.isHidden, !window.isMiniaturized else { return }
-            let target = window.attachedSheet ?? window
-            target.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            // Activation can be asynchronous. Raise just this window without
-            // pinning it above the app the user switches to next.
-            if !NSApp.isActive { target.orderFrontRegardless() }
-        }
+        if window == nil { window = makeWindow() }
+        presentWindow()
     }
 
     private func makeWindow() -> NSWindow {
@@ -99,13 +83,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         window = nil
         navigation = SettingsNavigation()
-        let closingWindow = notification.object as? NSWindow
-        let hasOtherWindow = NSApp.windows.contains { candidate in
-            candidate !== closingWindow && candidate.level == .normal &&
-                (candidate.isVisible || candidate.isMiniaturized)
-        }
-        if !hasOtherWindow {
-            NSApp.setActivationPolicy(.accessory)
-        }
+        restoreAccessoryPolicy(afterClosing: notification.object as? NSWindow)
     }
 }

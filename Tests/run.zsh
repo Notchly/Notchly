@@ -4,6 +4,8 @@ cd "${0:A:h:h}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 swiftc -module-cache-path "$work/cache" -default-isolation MainActor \
+  Notchly/Models/WhatsNewRelease.swift Notchly/Views/WhatsNew/WhatsNewView.swift \
+  Notchly/Windows/{MenuBarWindowController,WhatsNewWindow}.swift \
   Notchly/Managers/{PlaybackCommand,SpotifyArtwork,AgentEventManager,AgentHookInstallState,SettingsManager}.swift \
   Notchly/Managers/{Codex,Claude,Cursor}HookIntegrationManager.swift \
   Notchly/Managers/{BatteryManager,NetworkStatusManager,ManualSystemControlMonitor,WallpaperSnapshot,TemporaryWallpaper}.swift \

@@ -9,7 +9,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class WhatsNewWindow: NSObject, NSWindowDelegate {
+final class WhatsNewWindow: NSObject, NSWindowDelegate, MenuBarWindowController {
     private enum DefaultsKey {
         static let lastPresentedVersion = "lastPresentedWhatsNewVersion"
         static let sparkleHasLaunchedBefore = "SUHasLaunchedBefore"
@@ -17,7 +17,7 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
 
     private let defaults: UserDefaults
     private let wasExistingInstallAtLaunch: Bool
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -28,49 +28,31 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
     }
 
     func showIfNeeded() {
-        showIfNeeded(allowVersionMismatch: false)
-    }
-
-    private func showIfNeeded(allowVersionMismatch: Bool) {
-        let release = WhatsNewRelease.current
         let installedVersion = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
         ) as? String
+        if recordLaunch(installedVersion: installedVersion) { show() }
+    }
 
-        guard allowVersionMismatch || installedVersion == release.version else {
-            return
+    /// Record a fresh install silently and present the notes once per upgrade.
+    func recordLaunch(installedVersion: String?) -> Bool {
+        let version = WhatsNewRelease.current.version
+        guard installedVersion == version else { return false }
+        let previous = defaults.string(forKey: DefaultsKey.lastPresentedVersion)
+        if let previous, version.compare(previous, options: .numeric) != .orderedDescending {
+            return false
         }
-
-        guard let lastPresentedVersion = defaults.string(
-            forKey: DefaultsKey.lastPresentedVersion
-        ) else {
-            defaults.set(release.version, forKey: DefaultsKey.lastPresentedVersion)
-
-            if wasExistingInstallAtLaunch {
-                show()
-            }
-
-            return
-        }
-
-        guard release.version.compare(lastPresentedVersion, options: .numeric) == .orderedDescending else {
-            return
-        }
-
-        defaults.set(release.version, forKey: DefaultsKey.lastPresentedVersion)
-        show()
+        defaults.set(version, forKey: DefaultsKey.lastPresentedVersion)
+        return previous != nil || wasExistingInstallAtLaunch
     }
 
     func show() {
-        let window = window ?? makeWindow()
-        self.window = window
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        if window == nil { window = makeWindow() }
+        presentWindow()
     }
 
-    private func makeWindow() -> NSWindow {
-        let initialSize = NSSize(width: 560, height: 600)
+    func makeWindow() -> NSWindow {
+        let initialSize = NSSize(width: 604, height: 660)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -83,6 +65,9 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
         }
 
         window.delegate = self
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
         window.tabbingMode = .disallowed
         window.title = "What's New in Notchly"
         window.isReleasedWhenClosed = false
@@ -95,21 +80,12 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
 #if DEBUG
     func simulateUpdateForTesting() {
         defaults.set("0", forKey: DefaultsKey.lastPresentedVersion)
-        showIfNeeded(allowVersionMismatch: true)
+        if recordLaunch(installedVersion: WhatsNewRelease.current.version) { show() }
     }
 #endif
 
     func windowWillClose(_ notification: Notification) {
-        let closingWindow = notification.object as? NSWindow
         window = nil
-
-        let hasOtherVisibleWindow = NSApp.windows.contains { candidate in
-            candidate !== closingWindow && candidate.level == .normal &&
-                (candidate.isVisible || candidate.isMiniaturized)
-        }
-
-        if !hasOtherVisibleWindow {
-            NSApp.setActivationPolicy(.accessory)
-        }
+        restoreAccessoryPolicy(afterClosing: notification.object as? NSWindow)
     }
 }
